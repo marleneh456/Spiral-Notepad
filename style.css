@@ -235,3 +235,6 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 
 /* Keyboard and selection-based indentation hint. */
 .indent-hint { margin: 1px 0 0; color: #647482; font-size: 11px; line-height: 1.45; }
+
+/* Selection-only alignment: independent lines on the existing paper grid. */
+#notes [data-text-alignment] { display:block; line-height:var(--row); margin:0; padding:0; }

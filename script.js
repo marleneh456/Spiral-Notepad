@@ -10,6 +10,14 @@ function explicitAlignment(el) {
   const value = (el.style.textAlign || el.getAttribute('align') || '').toLowerCase();
   return ['left','center','right'].includes(value) ? value : '';
 }
+function fragmentAlignment(el) {
+  return el?.nodeType === 1 && el.tagName === 'SPAN' && (el.hasAttribute('data-text-alignment') || el.style.display === 'block') ? explicitAlignment(el) : '';
+}
+function setFragmentAlignment(el, alignment) {
+  el.setAttribute('data-text-alignment', alignment);
+  el.style.display = 'block';
+  el.style.textAlign = alignment;
+}
 function validImage(src) { return /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src); }
 function imageWidth(el) {
   const match = /^(\d{1,3})%$/.exec(el.style.width);
@@ -35,9 +43,10 @@ function cleanHTML(html) {
     const href = el.getAttribute('href') || '';
     const src=el.getAttribute('src')||'', alt=el.getAttribute('alt')||'';
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
-    const alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
+    const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
     for (const attr of [...el.attributes]) el.removeAttribute(attr.name);
     if (alignment) el.style.textAlign = alignment;
+    if (fragment) setFragmentAlignment(el, fragment);
     if (el.tagName === 'A' && validURL(href)) el.setAttribute('href', href);
     if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);}
   }
@@ -148,15 +157,95 @@ function restoreSelection() {
   if (!inNotes(savedRange)) { r.selectNodeContents(notes); r.collapse(false); }
   sel.removeAllRanges(); sel.addRange(r);
 }
+const textAlignCommands = {justifyLeft:'left', justifyCenter:'center', justifyRight:'right'};
+const textBlockSelector = 'div,p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,[data-text-alignment]';
+function textBlock(node) {
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const block = el?.closest(textBlockSelector);
+  return block && notes.contains(block) ? block : notes;
+}
+// Each selected run belongs to its own paragraph, list item, cell or existing
+// alignment fragment. Never move unselected text or the surrounding structure.
+function selectedTextRuns(range) {
+  const walker = document.createTreeWalker(notes, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const runs = []; let current = null;
+  while(walker.nextNode()) {
+    const n = walker.currentNode;
+    if (n.nodeType === 1) {
+      if (n.matches('img,table,ul,ol,div,p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,[data-text-alignment]')) current = null;
+      continue;
+    }
+    if (!n.length || !range.intersectsNode(n)) continue;
+    const start = n === range.startContainer ? range.startOffset : 0;
+    const end = n === range.endContainer ? range.endOffset : n.length;
+    if (end <= start) continue;
+    const parent = textBlock(n);
+    if (!current || current.parent !== parent) {
+      current = {parent, first:n, start, last:n, end}; runs.push(current);
+    } else { current.last=n; current.end=end; }
+  }
+  return runs;
+}
+// Lift a boundary to the run's parent, splitting inline formatting elements
+// at that point. This preserves formatting on both sides of the selection.
+function liftMarker(marker, parent) {
+  while (marker.parentNode !== parent) {
+    const el = marker.parentNode, outer = el.parentNode;
+    const right = el.cloneNode(false);
+    while (marker.nextSibling) right.append(marker.nextSibling);
+    outer.insertBefore(marker, el.nextSibling);
+    if (right.hasChildNodes()) outer.insertBefore(right, marker.nextSibling);
+    if (!el.hasChildNodes()) el.remove();
+  }
+}
+function alignSelectedText(range, alignment) {
+  const runs = selectedTextRuns(range);
+  if (!runs.length) return;
+  const results = [];
+  for (const run of runs.reverse()) {
+    const r = document.createRange(); r.setStart(run.first,run.start); r.setEnd(run.last,run.end);
+    const parent = run.parent;
+    // Re-align an existing entire fragment without nesting a second one.
+    const all = document.createRange(); all.selectNodeContents(parent);
+    if (fragmentAlignment(parent) && r.toString() === all.toString() && !parent.querySelector('img,table')) {
+      setFragmentAlignment(parent, alignment); results.unshift(parent); continue;
+    }
+    const end = document.createComment('end alignment'); const start = document.createComment('start alignment');
+    const tail = r.cloneRange(); tail.collapse(false); tail.insertNode(end);
+    const head = r.cloneRange(); head.collapse(true); head.insertNode(start);
+    liftMarker(end,parent); liftMarker(start,parent);
+    const fragment = document.createElement('span'); setFragmentAlignment(fragment,alignment);
+    while(start.nextSibling && start.nextSibling !== end) fragment.append(start.nextSibling);
+    start.replaceWith(fragment); end.remove();
+    // Avoid empty formatting wrappers and empty split text nodes at boundaries.
+    parent.normalize();
+    results.unshift(fragment);
+  }
+  const sel = window.getSelection(), result = document.createRange();
+  result.setStart(results[0],0); result.setEnd(results.at(-1),results.at(-1).childNodes.length);
+  sel.removeAllRanges(); sel.addRange(result); capture(); changed();
+}
 function updateTools() {
   const sel = window.getSelection(); if (!sel.rangeCount || !inNotes(sel.getRangeAt(0))) return;
+  const range = sel.getRangeAt(0);
+  const runs = range.collapsed ? [] : selectedTextRuns(range);
+  const nodes = runs.length ? runs.map(r=>r.first.parentElement) : [(range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement)];
+  const alignment = nodes.map(n=>getComputedStyle(n).textAlign.replace(/^-(webkit|moz)-/,''));
   for (const b of document.querySelectorAll('[data-command]')) {
-    if (['bold','italic','strikeThrough','insertUnorderedList','insertOrderedList','justifyLeft','justifyCenter','justifyRight'].includes(b.dataset.command)) b.setAttribute('aria-pressed', String(document.queryCommandState(b.dataset.command)));
+    if (textAlignCommands[b.dataset.command]) b.setAttribute('aria-pressed', String(alignment.every(a=>a===textAlignCommands[b.dataset.command] || (a==='start' && textAlignCommands[b.dataset.command]==='left'))));
+    else if (['bold','italic','strikeThrough','insertUnorderedList','insertOrderedList'].includes(b.dataset.command)) b.setAttribute('aria-pressed', String(document.queryCommandState(b.dataset.command)));
   }
 }
 function command(name, value = null) {
   if (name === 'indent' || name === 'outdent') { restoreSelection(); changeTextIndent(name === 'outdent'); return; }
-  restoreSelection(); document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value); capture(); changed();
+  restoreSelection();
+  if (textAlignCommands[name]) {
+    const sel = window.getSelection(), r = sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (inNotes(r) && !r.collapsed) { alignSelectedText(r,textAlignCommands[name]); return; }
+    const fragment = inNotes(r) && textBlock(r.startContainer);
+    if (fragment && fragmentAlignment(fragment)) { setFragmentAlignment(fragment,textAlignCommands[name]); capture(); changed(); return; }
+  }
+  document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value); capture(); changed();
 }
 document.addEventListener('selectionchange', () => { capture(); updateTools(); });
 notes.addEventListener('input', changed);
@@ -278,6 +367,7 @@ function listMD(n, depth = 0) {
   return out.join('\n');
 }
 function tableMD(n) {
+  if (n.querySelector('[data-text-alignment]')) return exportHTML(n.outerHTML);
   const rows = [...n.rows].map(r => [...r.cells].map(c => [...c.childNodes].map(inline).join('').trim().replace(/\n/g,'<br>')));
   if (!rows.length) return '';
   const width = Math.max(...rows.map(r => r.length)); const line = r => '| ' + Array.from({length:width}, (_,i) => r[i] || '').join(' | ') + ' |';
@@ -291,7 +381,7 @@ function tableMD(n) {
 }
 function block(n) {
   const tag = n.tagName;
-  if (tag !== 'TABLE' && (explicitAlignment(n) || (['UL','OL','BLOCKQUOTE'].includes(tag) && [...n.querySelectorAll('*')].some(explicitAlignment)))) {
+  if (tag !== 'TABLE' && (n.querySelector('[data-text-alignment]') || explicitAlignment(n) || (['UL','OL','BLOCKQUOTE'].includes(tag) && [...n.querySelectorAll('*')].some(explicitAlignment)))) {
     return exportHTML(n.outerHTML);
   }
   if (/^H[1-6]$/.test(tag)) return '#'.repeat(Number(tag[1])) + ' ' + [...n.childNodes].map(inline).join('').trim();
@@ -301,11 +391,21 @@ function block(n) {
   return blocks(n);
 }
 function blocks(root) {
+  // Inline-aligned runs need HTML, including their neighboring text; keep
+  // the whole inline group in one HTML block for Markdown round trips.
+  let htmlGroup = [];
+  const directRuns = [...root.childNodes].some(n => n.nodeType===1 && !blockTags.has(n.tagName) && (fragmentAlignment(n) || n.querySelector('[data-text-alignment]')));
+  if (directRuns) {
+    const parts = [];
+    function flushGroup() { if(!htmlGroup.length)return; const div=document.createElement('div'); for(const n of htmlGroup)div.append(n.cloneNode(true)); parts.push(exportHTML(div.outerHTML)); htmlGroup=[]; }
+    for (const n of root.childNodes) { if(blockTags.has(n.tagName)){flushGroup();parts.push(block(n));}else htmlGroup.push(n); }
+    flushGroup(); return parts.join('\n\n');
+  }
   let output = '', buffer = '';
   function append(s, separated) { if (output && !output.endsWith('\n')) output += separated ? '\n\n' : '\n'; output += s; }
   function flush() { if (buffer) { append(buffer,false); buffer = ''; } }
   for (const n of root.childNodes) {
-    if (blockTags.has(n.tagName)) { flush(); const special = /^(H[1-6]|UL|OL|TABLE|BLOCKQUOTE)$/.test(n.tagName) || !!explicitAlignment(n); append(block(n) || '\n',special); if (special && !output.endsWith('\n\n')) output += '\n\n'; }
+    if (blockTags.has(n.tagName)) { flush(); const special = /^(H[1-6]|UL|OL|TABLE|BLOCKQUOTE)$/.test(n.tagName) || !!explicitAlignment(n) || !!n.querySelector('[data-text-alignment]'); append(block(n) || '\n',special); if (special && !output.endsWith('\n\n')) output += '\n\n'; }
     else buffer += inline(n);
   }
   flush(); return output;
