@@ -1,4 +1,4 @@
-SPIRAL NOTEPAD — Version 17
+SPIRAL NOTEPAD — Version 19
 
 1. Extract the ZIP. Open index.html in your browser. No internet, server, installation or external libraries are needed.
 2. Type a header and notes on the ruled paper. Select text and use the toolbox to format it. The notebook header is the title; there is no heading-style selector. Tab indents selected text or inserts a tab at the caret; with no selection in a table, Tab navigates cells.
@@ -39,3 +39,12 @@ Version 17: Selection-only alignment preserves rich formatting and keeps the sel
 
 Version 18 — layout-preserving Markdown download
 The existing Download page (.md) button now exports the original rich HTML structure with inline formatting, including centered header, exact line breaks and tabs, selected-text alignment, tables, image sizing/alignment, notebook typography and ruled paper background. No buttons or editor layout changes. Markdown viewers differ: some strip inline CSS, HTML, data URI images or print backgrounds. For the most reliable editable round trip, upload the file into Spiral Notepad with its existing Upload page (.md) button.
+
+Version 19 — table cell visibility
+All tables use a pale blue header, alternating white and light blue-gray body rows, and solid cell borders. Opaque fills hide paper lines inside the table. Existing tables automatically receive these colors; no extra buttons are needed. Markdown exports include matching inline colors and borders (not temporary blue selection highlights). Viewers may override styles or omit printed backgrounds.
+
+Version 20 — Table design
+Click inside a table, then choose Table design below Insert table. Pick from eight style previews, choose a table accent color and border layout, and toggle header/total rows, first/last columns, banded rows/columns. Set or remove custom cell shading for the current cell, selected cells, row, column or whole table. Click Set shading or Remove shading to stage the change, then Apply design to save. Cancel leaves the table unchanged. The preview shows up to five rows and six columns. Designs are saved with each table and retained in HTML-capable Markdown exports and reimports. Existing tables use the soft blue design until changed. Markdown viewers may override styles, and structural formatting changes may not be undoable using Ctrl+Z. Back up important pages before moving to a new folder because file-based browser storage may not carry over.
+
+Version 21 — Table border editing
+In Table design, choose a border scope, layout, weight (0.25–6 pt), line style, and custom color. Click Set borders to preview, then Apply design to save. Uncheck Replace existing borders to modify only the selected edges. No borders removes all edges in the scope. Reset custom borders restores the current table design's default stroke and clears local overrides. Neighboring cells share edges. Saved pages and exported Markdown retain validated border metadata and inline styles. Markdown viewers that restrict inline CSS may not match the notebook.

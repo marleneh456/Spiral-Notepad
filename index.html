@@ -69,6 +69,7 @@
         <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
         <button class="wide" type="button" id="link"><span class="tool-icon">↗</span> Insert link</button>
         <button class="wide" type="button" id="table" aria-expanded="false" aria-controls="tableMenu"><span class="tool-icon">▦</span> Insert table <span class="table-chevron" aria-hidden="true">⌄</span></button>
+        <button class="wide" type="button" id="tableDesign"><span class="tool-icon" aria-hidden="true">▧</span> Table design</button>
       </section>
       <section class="tool-section file-tools"><h3>Notes</h3>
         <button class="wide" id="uploadMarkdown" type="button"><svg class="tool-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg> Upload page (.md)</button>
@@ -103,6 +104,31 @@
   </div>
   <p id="tableHint" class="table-hint">Click a cell in an existing table to edit it.</p>
 </section>
+<dialog id="tableDesignDialog" aria-labelledby="tableDesignTitle">
+  <form id="tableDesignForm">
+    <div class="design-heading"><h2 id="tableDesignTitle">Table design</h2><button type="button" id="closeDesign" aria-label="Close table design">×</button></div>
+    <p class="design-hint">Choose a style for the current table. Preview changes before applying.</p>
+    <h3>Table styles</h3><div id="designGallery" class="design-gallery" role="group" aria-label="Table styles"></div>
+    <div class="design-controls"><label>Table color <input id="designColor" type="color" value="#527d9c"></label><label>Table borders <select id="designBorders"><option value="grid">All borders</option><option value="outline">Outside borders</option><option value="horizontal">Horizontal borders</option><option value="none">No borders</option></select></label></div>
+    <div class="design-flags" id="designFlags">
+      <label><input type="checkbox" data-design-flag="header"> Header row</label><label><input type="checkbox" data-design-flag="first"> First column</label>
+      <label><input type="checkbox" data-design-flag="total"> Total row</label><label><input type="checkbox" data-design-flag="last"> Last column</label>
+      <label><input type="checkbox" data-design-flag="rows"> Banded rows</label><label><input type="checkbox" data-design-flag="cols"> Banded columns</label>
+    </div>
+    <h3>Border editing</h3>
+    <div class="design-controls"><label>Apply to <select id="borderScope"><option value="table">Entire table</option><option value="cell">Current cell</option><option value="selection">Selected cells</option><option value="row">Current row</option><option value="column">Current column</option></select></label><label>Border layout <select id="borderPattern"></select></label></div>
+    <div id="borderGallery" class="border-gallery" role="group" aria-label="Border layouts"></div>
+    <div class="border-controls"><label>Weight <select id="borderWeight"><option value="0.25">0.25 pt</option><option value="0.5">0.5 pt</option><option value="0.75">0.75 pt</option><option value="1">1 pt</option><option value="1.5">1.5 pt</option><option value="2.25">2.25 pt</option><option value="3">3 pt</option><option value="4.5">4.5 pt</option><option value="6">6 pt</option></select></label><label>Line style <select id="borderStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option><option value="double">Double</option></select></label><label>Border color <input type="color" id="borderColor" value="#9cabb8"></label></div>
+    <div class="border-sample"><span>Line preview</span><i id="borderLinePreview" aria-hidden="true"></i></div>
+    <label class="border-replace"><input id="borderReplace" type="checkbox" checked> Replace existing borders in this area</label>
+    <p class="design-hint">Uncheck to change only the chosen edges and keep the others. No borders always removes every edge in the chosen area. Shared edges affect neighboring cells.</p>
+    <div class="design-shade-actions"><button type="button" id="setBorders">Set borders</button><button type="button" id="resetBorders">Reset custom borders</button></div>
+    <h3>Cell shading</h3><div class="design-controls"><label>Apply to <select id="shadeTarget"><option value="cell">Current cell</option><option value="selection">Selected cells</option><option value="row">Current row</option><option value="column">Current column</option><option value="table">Entire table</option></select></label><label>Fill color <input id="shadeColor" type="color" value="#fff0b8"></label></div>
+    <div class="design-shade-actions"><button type="button" id="setShade">Set shading</button><button type="button" id="resetShade">Remove shading</button></div>
+    <h3>Live preview</h3><div id="designPreview" class="design-preview"></div><p id="designMessage" class="design-hint" role="status"></p>
+    <div class="dialog-actions"><button type="button" id="cancelDesign">Cancel</button><button class="primary" type="submit">Apply design</button></div>
+  </form>
+</dialog>
 <dialog id="insertDialog"><form id="insertForm" method="dialog"><h2 id="dialogTitle"></h2><div id="dialogFields"></div><div class="dialog-actions"><button type="button" id="cancelDialog">Cancel</button><button class="primary" type="submit">Insert</button></div></form></dialog>
 <dialog id="colorDialog" aria-labelledby="colorTitle">
   <form id="colorForm">
