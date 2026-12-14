@@ -155,6 +155,7 @@ function updateTools() {
   }
 }
 function command(name, value = null) {
+  if (name === 'indent' || name === 'outdent') { restoreSelection(); changeTextIndent(name === 'outdent'); return; }
   restoreSelection(); document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value); capture(); changed();
 }
 document.addEventListener('selectionchange', () => { capture(); updateTools(); });
@@ -187,18 +188,68 @@ $('insertForm').addEventListener('submit', e => {
     dialog.close(); insertTable(rows, cols);
   }
 });
+// Insert a real tab at the selection start, never a paragraph-wide indent.
+// Use the browser editing command so ordinary undo and rich formatting survive.
+const indentBoundary = el => el === notes || /^(DIV|P|H[1-6]|LI|TD|TH|BLOCKQUOTE|UL|OL|TABLE|TR|THEAD|TBODY|TFOOT)$/.test(el.tagName || '');
+function precedingTab(start) {
+  let node = start.startContainer, offset = start.startOffset;
+  // Walk backwards through adjacent inline text only; never cross a line,
+  // paragraph, table cell, image or other visible non-tab character.
+  while (node && notes.contains(node)) {
+    if (node.nodeType === Node.TEXT_NODE && offset > 0) {
+      if (node.data[offset - 1] !== '\t') return null;
+      const r = document.createRange(); r.setStart(node, offset - 1); r.setEnd(node, offset); return r;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE && offset > 0) {
+      node = node.childNodes[offset - 1];
+      if (node.nodeType === Node.ELEMENT_NODE && (indentBoundary(node) || /^(BR|IMG|HR)$/.test(node.tagName))) return null;
+      offset = node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+      continue;
+    }
+    if (indentBoundary(node)) return null;
+    const parent = node.parentNode; if (!parent || !notes.contains(parent)) return null;
+    offset = Array.prototype.indexOf.call(parent.childNodes, node); node = parent;
+  }
+  return null;
+}
+function changeTextIndent(remove = false) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !inNotes(sel.getRangeAt(0))) return;
+  const original = sel.getRangeAt(0).cloneRange(), wasSelected = !original.collapsed;
+  const edit = remove ? precedingTab(original) : original.cloneRange();
+  if (!edit) return;
+  if (!remove) edit.collapse(true);
+  sel.removeAllRanges(); sel.addRange(edit);
+  const ok = document.execCommand(remove ? 'delete' : 'insertText', false, remove ? null : '\t');
+  if (ok && wasSelected && sel.rangeCount && inNotes(original)) {
+    const caret = sel.getRangeAt(0);
+    const result = original.cloneRange();
+    result.setStart(caret.endContainer, caret.endOffset);
+    sel.removeAllRanges(); sel.addRange(result);
+  } else if (!ok) {
+    sel.removeAllRanges(); sel.addRange(original);
+  }
+  capture(); changed();
+}
 notes.addEventListener('keydown', e => {
-  if (e.key !== 'Tab') return;
-  const node = window.getSelection().anchorNode; const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
-  if (!cell || !notes.contains(cell)) return;
-  const cells = [...cell.closest('table').querySelectorAll('td,th')], next = cells[cells.indexOf(cell) + (e.shiftKey ? -1 : 1)];
-  if (next) { e.preventDefault(); const r = document.createRange(); r.selectNodeContents(next); r.collapse(true); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); capture(); }
+  if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !inNotes(sel.getRangeAt(0))) return;
+  const node = sel.anchorNode; const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
+  // With a caret in a table, preserve the existing table navigation. A
+  // selected text fragment inside a table can still be indented normally.
+  if (sel.isCollapsed && cell && notes.contains(cell)) {
+    const cells = [...cell.closest('table').querySelectorAll('td,th')], next = cells[cells.indexOf(cell) + (e.shiftKey ? -1 : 1)];
+    if (next) { e.preventDefault(); const r = document.createRange(); r.selectNodeContents(next); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); capture(); }
+    return;
+  }
+  e.preventDefault(); changeTextIndent(e.shiftKey);
 });
 // Convert the rich editor into portable Markdown rather than exporting HTML or plain text.
 const mdEscape = s => s.replace(/([\\`*_[\]~<>|])/g,'\\$1').replace(/^(\s*)(#{1,6}\s|[-+]\s)/gm, '$1\\$2').replace(/^(\s*\d+)([.)])(?=\s)/gm, '$1\\$2');
 function wrapped(s, mark) { return s.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_,a,b,c) => b ? a + mark + b + mark + c : s); }
 function inline(n) {
-  if (n.nodeType === Node.TEXT_NODE) return mdEscape(n.nodeValue);
+  if (n.nodeType === Node.TEXT_NODE) return mdEscape(n.nodeValue).replace(/\t/g, '&nbsp;&nbsp;&nbsp;&nbsp;');
   if (n.nodeType !== Node.ELEMENT_NODE) return '';
   const s = [...n.childNodes].map(inline).join('');
   switch(n.tagName) {
@@ -207,6 +258,12 @@ function inline(n) {
     case 'A': { const url = n.getAttribute('href') || ''; return validURL(url) ? `[${s}](${url.replace(/ /g,'%20').replace(/\(/g,'%28').replace(/\)/g,'%29')})` : s; }
     default: return s;
   }
+}
+function exportHTML(html) {
+  const t = document.createElement('template'); t.innerHTML = cleanHTML(html);
+  const walker = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) walker.currentNode.data = walker.currentNode.data.replace(/\t/g, '\u00a0'.repeat(4));
+  return t.innerHTML;
 }
 const blockTags = new Set('DIV P H1 H2 H3 H4 H5 H6 UL OL BLOCKQUOTE TABLE'.split(' '));
 function listMD(n, depth = 0) {
@@ -228,14 +285,14 @@ function tableMD(n) {
   const alignmentRows = [...n.rows].map(r => [...r.cells].map(cellAlignment));
   const alignments = Array.from({length:width}, (_,i) => alignmentRows[0][i] || '');
   // Markdown supports column alignment, but not different alignment per cell.
-  if (alignmentRows.some(r => r.some((a,i) => a !== alignments[i]))) return cleanHTML(n.outerHTML);
+  if (alignmentRows.some(r => r.some((a,i) => a !== alignments[i]))) return exportHTML(n.outerHTML);
   const separators = alignments.map(a => ({left:':---',center:':---:',right:'---:'}[a] || '---'));
   return [line(rows[0]), line(separators), ...rows.slice(1).map(line)].join('\n');
 }
 function block(n) {
   const tag = n.tagName;
   if (tag !== 'TABLE' && (explicitAlignment(n) || (['UL','OL','BLOCKQUOTE'].includes(tag) && [...n.querySelectorAll('*')].some(explicitAlignment)))) {
-    return cleanHTML(n.outerHTML);
+    return exportHTML(n.outerHTML);
   }
   if (/^H[1-6]$/.test(tag)) return '#'.repeat(Number(tag[1])) + ' ' + [...n.childNodes].map(inline).join('').trim();
   if (tag === 'UL' || tag === 'OL') return listMD(n);

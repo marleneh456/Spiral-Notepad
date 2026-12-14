@@ -1,8 +1,8 @@
-SPIRAL NOTEPAD — Version 14
+SPIRAL NOTEPAD — Version 15
 
 1. Extract the ZIP. Open index.html in your browser. No internet, server, installation or external libraries are needed.
-2. Type a header and notes on the ruled paper. Select text and use the toolbox to format it. Use the list tools for nested lists. The notebook header is the title; there is no heading-style selector. Tab moves between table cells.
-3. Download notes (.md) exports Markdown, including the notebook title, bold, italics, strikethrough, lists, links and Markdown tables. Non-list indentation is exported as a blockquote when the browser represents it as a blockquote. Tables and strikethrough use common GitHub-flavored Markdown syntax.
+2. Type a header and notes on the ruled paper. Select text and use the toolbox to format it. The notebook header is the title; there is no heading-style selector. Tab indents selected text or inserts a tab at the caret; with no selection in a table, Tab navigates cells.
+3. Download notes (.md) exports Markdown, including the notebook title, bold, italics, strikethrough, lists, links and Markdown tables. New tab indentation is exported as nonbreaking spacing so leading tabs do not create Markdown code blocks. Existing blockquote formatting is preserved. Tables and strikethrough use common GitHub-flavored Markdown syntax.
 4. Notes save automatically if your browser allows local storage for local files. To keep existing notes, replace the original HTML, CSS and JS files in the same folder instead of moving the site; local-file storage varies by browser. Back up your notes before replacing any files.
 5. The Spiral Notepad title text aligns exactly with the editable paper header. The Offline badge sits beside the title without shifting its center. The toolbox is on the right on wide screens and above the paper on narrow screens. Clear notes requires confirmation.
 
@@ -28,3 +28,5 @@ Version 13: Image size and alignment includes Left, Center and Right with a live
 
 
 Version 14: Download page (.md) exports the notebook header as a centered HTML h1 heading, using both align="center" and CSS text-align. The rest of the page remains Markdown as before. Markdown has no native heading alignment, so viewers that strip HTML or alignment attributes may display the title left-aligned or as source text. The title is escaped safely as literal text, and a blank header is omitted. The notebook layout and saved-data format are unchanged.
+
+Version 15: Highlight the exact text you want to indent and press Tab or Increase indent. One real tab character is inserted immediately before the selection; the selection remains highlighted, and earlier text and paragraph formatting are left alone. Press Shift+Tab or Decrease indent to remove one immediately preceding tab. With no selection, the same actions operate at the caret. A selection across lines receives a tab at its beginning, not at every line. Existing paragraph indents from older versions are not converted. Table navigation with a collapsed selection is unchanged. Tab characters save with the page; Markdown exports them as four nonbreaking spaces for visual indentation (reader support may vary).

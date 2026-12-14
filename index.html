@@ -55,7 +55,8 @@
       <section class="tool-section"><h3>Lists and indentation</h3>
         <button class="wide" type="button" data-command="insertUnorderedList"><span class="tool-icon">☷</span> Bulleted list</button>
         <button class="wide" type="button" data-command="insertOrderedList"><span class="tool-icon">≡</span> Numbered list</button>
-        <div class="tool-grid two"><button type="button" data-command="outdent">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent">⇥ <span>Increase indent</span></button></div>
+        <div class="tool-grid two"><button type="button" data-command="outdent" title="Remove one tab before selected text (Shift+Tab)" aria-keyshortcuts="Shift+Tab">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent" title="Insert one tab before selected text (Tab)" aria-keyshortcuts="Tab">⇥ <span>Increase indent</span></button></div>
+        <p class="indent-hint">Select text, then press Tab or Shift+Tab. Only the selection start is indented.</p>
       </section>
       <section class="tool-section"><h3>Insert</h3>
         <button class="wide" type="button" id="addImage" aria-describedby="imageLimitWarning"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg> Add image</button>

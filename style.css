@@ -232,3 +232,6 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #notes img[data-image-align="left"] {display:block; margin-left:0; margin-right:auto;}
 #notes img[data-image-align="center"] {display:block; margin-left:auto; margin-right:auto;}
 #notes img[data-image-align="right"] {display:block; margin-left:auto; margin-right:0;}
+
+/* Keyboard and selection-based indentation hint. */
+.indent-hint { margin: 1px 0 0; color: #647482; font-size: 11px; line-height: 1.45; }
