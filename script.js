@@ -146,6 +146,20 @@ function layout() {
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
   for(const img of notes.querySelectorAll('img')){const wrapper=img.parentElement;if(wrapper!==notes&&wrapper.tagName==='DIV'&&wrapper.childNodes.length===1){const h=img.getBoundingClientRect().height;const pad=Math.max(0,Math.ceil(h/step)*step-h);if(Math.abs(parseFloat(wrapper.style.paddingBottom||'0')-pad)>.1)wrapper.style.paddingBottom=pad+'px';}}
 
+  // Tables have variable-height rows and collapsed borders. Snap the next
+  // text line to the paper grid, without changing any row or border sizes.
+  // Reset all offsets first, then measure in document order so multiple
+  // tables never accumulate stale spacing after an edit or resize.
+  const tables = [...notes.querySelectorAll('table')].filter(t => !t.parentElement.closest('table'));
+  for (const table of tables) table.style.marginBottom = '0px';
+  const origin = notes.getBoundingClientRect().top;
+  for (const table of tables) {
+    const bottom = table.getBoundingClientRect().bottom - origin;
+    const remainder = ((bottom % step) + step) % step;
+    const gap = remainder < 0.02 || step - remainder < 0.02 ? 0 : step - remainder;
+    table.style.marginBottom = gap + 'px';
+  }
+
   const needed = Math.max(0, Math.floor((notebook.offsetHeight - 16) / step));
   while (binding.childElementCount > needed) binding.lastElementChild.remove();
   while (binding.childElementCount < needed) {
@@ -538,7 +552,7 @@ function exportMarkdownPage() {
     const align=explicitAlignment(el);
     if(align && el.matches('div,p,h1,h2,h3,h4,h5,h6,td,th')) el.setAttribute('align',align);
     if(el.matches('a')){el.style.color='#2b6594';el.style.textDecoration='underline';}
-    if(el.matches('table')) {el.style.cssText+=';width:100%;table-layout:fixed;border-collapse:collapse;border-spacing:0;margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact;';}
+    if(el.matches('table')) {el.style.cssText+=';width:100%;table-layout:fixed;border-collapse:collapse;border-spacing:0;margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact;';if(computed)el.style.marginBottom=computed.marginBottom;}
     if(el.matches('td,th')) {
       el.style.padding='0 5px';el.style.height=noteStyle.lineHeight;el.style.verticalAlign='top';
       el.style.overflowWrap='anywhere';

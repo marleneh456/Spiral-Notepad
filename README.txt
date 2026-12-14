@@ -52,3 +52,7 @@ In Table design, choose a border scope, layout, weight (0.25–6 pt), line style
 
 Version 22 — Insert cells with matching formatting
 New rows inherit the corresponding cells’ custom shading, alignment and local border formatting from the row beside which they are inserted. New columns inherit formatting from the selected column, row by row. Table-wide styles and alternating bands still follow their normal positions; new cells remain empty. Temporary selection highlights are not copied. Saved pages and Markdown exports retain inherited formatting. Back up existing pages before moving to a new folder.
+
+Version 23: After tables, the editor automatically adds only the spacing needed to return subsequent text to the ruled-paper grid. Recalculates after row/column edits, typing, border changes, page loading and resizing. Table formatting is unchanged. Markdown export includes the calculated spacing; reimport recalculates for the current notebook width. External viewers may override CSS.
+
+Version 24: The editable notebook header is blank until you type a title. The header area, tab labels, saved titles and Markdown export remain unchanged.
