@@ -48,3 +48,7 @@ Click inside a table, then choose Table design below Insert table. Pick from eig
 
 Version 21 — Table border editing
 In Table design, choose a border scope, layout, weight (0.25–6 pt), line style, and custom color. Click Set borders to preview, then Apply design to save. Uncheck Replace existing borders to modify only the selected edges. No borders removes all edges in the scope. Reset custom borders restores the current table design's default stroke and clears local overrides. Neighboring cells share edges. Saved pages and exported Markdown retain validated border metadata and inline styles. Markdown viewers that restrict inline CSS may not match the notebook.
+
+
+Version 22 — Insert cells with matching formatting
+New rows inherit the corresponding cells’ custom shading, alignment and local border formatting from the row beside which they are inserted. New columns inherit formatting from the selected column, row by row. Table-wide styles and alternating bands still follow their normal positions; new cells remain empty. Temporary selection highlights are not copied. Saved pages and Markdown exports retain inherited formatting. Back up existing pages before moving to a new folder.

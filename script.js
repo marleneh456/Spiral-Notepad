@@ -668,7 +668,17 @@ function insertTable(rows,cols) {
   command('insertHTML',html);const table=[...notes.querySelectorAll('table')].find(t=>!before.has(t));
   if(table)focusCell(table.rows[0].cells[0]);changed();
 }
-function blankCell(row,index) { const c=row.insertCell(index);c.append(document.createElement('br'));return c; }
+// Inherit persistent cell formatting, not computed banding or the temporary
+// blue selection highlight. The table design repaints positional styles.
+function blankCell(row,index,source=null) {
+  const c=row.insertCell(index);
+  if(source){
+    if(validColor(source.dataset.cellShade))c.dataset.cellShade=source.dataset.cellShade;
+    writeCellBorders(c,readCellBorders(source));
+    const alignment=explicitAlignment(source);if(alignment)c.style.textAlign=alignment;
+  }
+  c.append(document.createElement('br'));return c;
+}
 function normalizeHeaders(table) {
   for(const [i,row] of [...table.rows].entries()) for(const cell of [...row.cells]) {
     const tag=i===0?'TH':'TD';if(cell.tagName===tag)continue;
@@ -694,8 +704,8 @@ function tableAction(action) {
   }
   let newRow=ri,newCol=ci;
   switch(action){
-    case 'column-left':case 'column-right':newCol=ci+(action==='column-right'?1:0);for(const r of rows)blankCell(r,Math.min(newCol,r.cells.length));break;
-    case 'row-above':case 'row-below':newRow=ri+(action==='row-below'?1:0);{const r=table.insertRow(newRow);for(let i=0;i<row.cells.length;i++)blankCell(r,-1);}break;
+    case 'column-left':case 'column-right':newCol=ci+(action==='column-right'?1:0);for(const r of rows){const source=r.cells[ci]||r.cells[r.cells.length-1];blankCell(r,Math.min(newCol,r.cells.length),source);}break;
+    case 'row-above':case 'row-below':newRow=ri+(action==='row-below'?1:0);{const r=table.insertRow(newRow);for(const source of [...row.cells])blankCell(r,-1,source);}break;
     case 'delete-row':table.deleteRow(ri);newRow=Math.min(ri,table.rows.length-1);break;
     case 'delete-column':for(const r of rows)if(r.cells[ci])r.deleteCell(ci);newCol=Math.min(ci,table.rows[ri].cells.length-1);break;
     default:return;
