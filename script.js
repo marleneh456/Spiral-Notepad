@@ -419,6 +419,19 @@ function parseMarkdownPage(source, filename) {
     gfm:true, breaks:true, headerIds:false, mangle:false
   });
   const fragment = template.content;
+  const exportedTitle = fragment.querySelector('h1[data-spiral-notepad-header="18"]');
+  const exportedNotes = fragment.querySelector('div[data-spiral-notepad-export="18"]');
+  if (exportedTitle?.parentNode === fragment && exportedNotes?.parentNode === fragment) {
+    let missingImages = 0;
+    for (const img of exportedNotes.querySelectorAll('img')) {
+      const src = img.getAttribute('src') || '';
+      if (!validImage(src) || sourceBytes(src) > IMAGE_LIMIT) {
+        img.replaceWith(document.createTextNode(`[${img.getAttribute('alt') || 'Image'} — image not embedded or exceeds 3 MB]`));
+        missingImages++;
+      }
+    }
+    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML),missingImages};
+  }
   // Ignore unsafe active content, including embedded documents and SVG.
   for (const el of fragment.querySelectorAll('script,style,iframe,object,embed,svg,math,template,link,meta,base,form,video,audio,source')) el.remove();
   let title = filename.replace(/\.(md|markdown)$/i, '');
@@ -486,20 +499,79 @@ markdownFile.addEventListener('change',async()=>{
   finally{uploadMarkdown.disabled=false;markdownFile.value='';}
 });
 
+// Layout-preserving Markdown: retain the actual rich-text structure rather
+// than rebuilding paragraphs, lists and tables as lossy Markdown tokens.
+// The HTML is still valid Markdown. Viewers must permit inline HTML/CSS.
+function exportMarkdownPage() {
+  layout();
+  const noteStyle = getComputedStyle(notes), headerStyle = getComputedStyle(heading),
+    headerBox = getComputedStyle(heading.parentElement), paperStyle = getComputedStyle(notes.closest('.paper')),
+    paperWidth = Math.ceil(notes.getBoundingClientRect().width);
+  const body = document.createElement('div');
+  body.dataset.spiralNotepadExport = '18';
+  body.innerHTML = cleanHTML(notes.innerHTML);
+  const originals = [...notes.querySelectorAll('*')], copies = [...body.querySelectorAll('*')];
+  const sameStructure = originals.length === copies.length && originals.every((el,i)=>el.tagName===copies[i].tagName);
+  const copyProperties = (el, computed, props) => {
+    for (const prop of props) {
+      const value = computed.getPropertyValue(prop);
+      if (value) el.style.setProperty(prop,value);
+    }
+  };
+  const typography = ['font-family','font-size','font-weight','font-style','line-height','white-space','tab-size','overflow-wrap','text-decoration-line'];
+  const blockSpacing = ['display','margin-top','margin-bottom','margin-left','margin-right','padding-top','padding-bottom','padding-left','padding-right'];
+  for (let i=0;i<copies.length;i++) {
+    const el=copies[i], live=sameStructure?originals[i]:null, computed=live?getComputedStyle(live):null;
+    if (computed) {
+      copyProperties(el,computed,typography);
+      if (el.matches('div,p,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,span[data-text-alignment]')) copyProperties(el,computed,blockSpacing);
+      if (el.matches('ul,ol,li')) copyProperties(el,computed,['list-style-type','list-style-position']);
+    }
+    // Explicit alignment attributes are a useful fallback in HTML-capable renderers.
+    const align=explicitAlignment(el);
+    if(align && el.matches('div,p,h1,h2,h3,h4,h5,h6,td,th')) el.setAttribute('align',align);
+    if(el.matches('a')){el.style.color='#2b6594';el.style.textDecoration='underline';}
+    if(el.matches('table')) {el.style.cssText+=';width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;margin:0;';}
+    if(el.matches('td,th')) {
+      el.style.padding='0 5px';el.style.height=noteStyle.lineHeight;el.style.verticalAlign='top';
+      el.style.overflowWrap='anywhere';el.style.borderRight='1px solid #aebac3';
+      if(el.cellIndex===0)el.style.borderLeft='1px solid #aebac3';
+      el.style.boxShadow=el.parentElement.rowIndex===0?'inset 0 1px #aebac3,inset 0 -1px #aebac3':'inset 0 -1px #aebac3';
+      el.style.color=noteStyle.color;el.style.backgroundColor='transparent';
+    }
+    if(el.matches('img')) {
+      const width=imageWidth(el), alignment=imageAlignment(el);
+      el.style.maxWidth='100%';el.style.maxHeight='640px';el.style.height='auto';el.style.objectFit='contain';el.style.verticalAlign='middle';
+      if(width!==null){el.style.width=width+'%';el.setAttribute('width',width+'%');}
+      else el.style.width='auto';
+      if(alignment)setImageAlignment(el,alignment);
+      else if(computed){el.style.display=computed.display;if(live.parentElement!==notes&&live.parentElement.matches('div')&&live.parentElement.childNodes.length===1){const a=explicitAlignment(live.parentElement);if(a)setImageAlignment(el,a);}}
+      el.removeAttribute('draggable');
+    }
+  }
+  const shared = `box-sizing:border-box;width:100%;max-width:${paperWidth}px;margin:0 auto;background-color:${paperStyle.backgroundColor};color:${noteStyle.color};`;
+  body.style.cssText=shared;
+  copyProperties(body,noteStyle,['font-family','font-size','font-weight','font-style','line-height','white-space','tab-size','overflow-wrap','padding-top','padding-bottom','padding-left','padding-right','text-align','min-height']);
+  body.style.backgroundImage=getComputedStyle(notes.parentElement).backgroundImage;
+  body.style.backgroundOrigin='border-box';
+  body.style.printColorAdjust='exact';
+  const title=document.createElement('h1');title.dataset.spiralNotepadHeader='18';title.setAttribute('align','center');title.textContent=heading.value;
+  title.style.cssText=shared;
+  copyProperties(title,headerStyle,['font-family','font-size','font-weight','font-style','line-height','color']);
+  title.style.textAlign='center';title.style.whiteSpace='pre-wrap';title.style.overflowWrap='anywhere';
+  title.style.display='flex';title.style.justifyContent='center';title.style.alignItems='center';
+  title.style.minHeight=headerBox.height;title.style.padding=headerBox.padding;title.style.borderBottom=headerBox.borderBottom;title.style.printColorAdjust='exact';
+  // A raw HTML block in Markdown ends at a literal blank line. Numeric
+  // entities preserve genuine tabs/newlines without breaking that block.
+  const encodeWhitespace=s=>s.replace(/\r/g,'&#13;').replace(/\n/g,'&#10;').replace(/\t/g,'&#9;');
+  return encodeWhitespace(title.outerHTML)+'\n\n'+encodeWhitespace(body.outerHTML)+'\n';
+}
 $('download').addEventListener('click', () => {
-  const body = blocks(notes).trimEnd();
-  // Markdown has no native heading alignment. Use a real HTML heading with
-  // both align and CSS so viewers supporting either can center the title.
-  const title = heading.value.trim();
-  const titleElement = document.createElement('h1');
-  titleElement.setAttribute('align', 'center');
-  titleElement.style.textAlign = 'center';
-  titleElement.textContent = title;
-  const content = (title ? titleElement.outerHTML + '\n\n' : '') + body + '\n';
+  const content=exportMarkdownPage();
   const blob = new Blob([content], {type:'text/markdown;charset=utf-8'}), url = URL.createObjectURL(blob), a = document.createElement('a');
   const name = heading.value.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').replace(/[. ]+$/g,'').slice(0,80);
   const tab=activePage();const suffix=tab.sheets.length>1?`-page-${tab.sheetIndex+1}`:'';
-  a.href = url; a.download = `${name || pageLabel(tab).replace(/[^a-z0-9 _-]/gi,'-') || 'spiral-notes'}${suffix}.md`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
+  a.href = url; a.download = `${name || pageLabel(tab).replace(/[^a-z0-9 _-]/gi,'-') || 'spiral-notes'}${suffix}.md`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),30000);
 });
 $('clear').addEventListener('click', () => {
   if ((heading.value || notes.innerText.trim() || notes.querySelector('table,img')) && !confirm('Clear the header and notes on this page only? This cannot be undone.')) return;
