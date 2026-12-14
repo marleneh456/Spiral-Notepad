@@ -163,7 +163,7 @@ notes.addEventListener('input', changed);
 notes.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
 heading.addEventListener('input', save);
-for (const b of document.querySelectorAll('.toolbox button:not(#download):not(#clear)')) b.addEventListener('pointerdown', e => { capture(); e.preventDefault(); });
+for (const b of document.querySelectorAll('.toolbox button:not(#download):not(#clear):not(#uploadMarkdown)')) b.addEventListener('pointerdown', e => { capture(); e.preventDefault(); });
 for (const b of document.querySelectorAll('[data-command]')) b.addEventListener('click', () => command(b.dataset.command));
 $('removeFormat').addEventListener('click', () => { command('removeFormat'); command('formatBlock','p'); });
 function openDialog(type) {
@@ -310,6 +310,82 @@ function blocks(root) {
   }
   flush(); return output;
 }
+// Open Markdown locally; no server, network fetch or external image loading.
+const markdownFile = $('markdownFile'), uploadMarkdown = $('uploadMarkdown');
+function parseMarkdownPage(source, filename) {
+  // The parser's output is kept inert in a template until it is sanitized.
+  const template = document.createElement('template');
+  template.innerHTML = marked.parse(source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), {
+    gfm:true, breaks:true, headerIds:false, mangle:false
+  });
+  const fragment = template.content;
+  // Ignore unsafe active content, including embedded documents and SVG.
+  for (const el of fragment.querySelectorAll('script,style,iframe,object,embed,svg,math,template,link,meta,base,form,video,audio,source')) el.remove();
+  let title = filename.replace(/\.(md|markdown)$/i, '');
+  const first = fragment.firstElementChild;
+  if (first && /^H[1-6]$/.test(first.tagName) &&
+      !Array.from(fragment.childNodes).slice(0, Array.from(fragment.childNodes).indexOf(first)).some(n=>n.nodeType===Node.TEXT_NODE && n.textContent.trim())) {
+    title = first.textContent.trim() || title;
+    first.remove();
+  }
+  let missingImages = 0;
+  for (const img of fragment.querySelectorAll('img')) {
+    const src = img.getAttribute('src') || '';
+    if (!validImage(src) || sourceBytes(src)>IMAGE_LIMIT) {
+      const label = img.getAttribute('alt') || 'Image';
+      img.replaceWith(document.createTextNode(`[${label} — image not embedded or exceeds 3 MB]`));
+      missingImages++;
+    }
+  }
+  // Keep the existing editor's supported HTML only. All attributes are
+  // filtered by cleanHTML, including event handlers and unsafe link URLs.
+  // Convert Markdown indentation entities back to the editor's real tabs.
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  while(walker.nextNode()) textNodes.push(walker.currentNode);
+  for (const n of textNodes) {
+    if (n.parentElement?.closest('pre,code')) continue;
+    n.data = n.data.replace(/\u00a0{4}/g, '\t');
+    // Marked emits pretty-print newlines between block tags and after <br>.
+    // The notebook uses pre-wrap, so remove those extra layout-only newlines.
+    const prev=n.previousSibling, next=n.nextSibling;
+    const isBlock=x=>x?.nodeType===1 && /^(P|DIV|H[1-6]|UL|OL|LI|BLOCKQUOTE|TABLE|THEAD|TBODY|TFOOT|TR|TH|TD|PRE)$/.test(x.tagName);
+    if (/^\s*$/.test(n.data) && n.data.includes('\n') && (isBlock(prev)||isBlock(next)||!prev||!next)) n.remove();
+    else if(prev?.nodeName==='BR') n.data=n.data.replace(/^\n/,'');
+  }
+  // Imported code remains editable as plain preformatted text, and unsupported
+  // horizontal rules become a line of dashes rather than disappearing.
+  for(const el of fragment.querySelectorAll('pre')) {
+    const block=document.createElement('div');block.textContent=el.textContent.replace(/\n$/,'');el.replaceWith(block);
+  }
+  for(const el of fragment.querySelectorAll('hr')) {const block=document.createElement('div');block.textContent='────────';el.replaceWith(block);}
+  return {heading:title,html:cleanHTML(template.innerHTML),missingImages};
+}
+uploadMarkdown.addEventListener('click',()=>{markdownFile.value='';markdownFile.click();});
+markdownFile.addEventListener('change',async()=>{
+  const file=markdownFile.files[0];if(!file)return;
+  const message=$('importMessage');message.hidden=false;
+  const tab=activePage(), sheet=activeSheet();
+  if(!/\.(md|markdown)$/i.test(file.name)){message.textContent='Choose a Markdown (.md or .markdown) file.';return;}
+  // Bound unusually large files before parsing; normal exported pages fit.
+  if(file.size>16*1024*1024){message.textContent='This Markdown file is larger than 16 MB. Split it into smaller pages first.';return;}
+  uploadMarkdown.disabled=true;message.textContent='Opening Markdown…';
+  try {
+    const imported=parseMarkdownPage(await file.text(),file.name);
+    if(activePage()!==tab||activeSheet()!==sheet){message.textContent='The active page changed. Please upload the file again.';return;}
+    snapshotPage();
+    const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table'));
+    const target={heading:imported.heading,html:imported.html};
+    if(occupied){tab.sheets.push(target);tab.sheetIndex=tab.sheets.length-1;}
+    else tab.sheets[tab.sheetIndex]=target;
+    loadPage(tab);
+    message.textContent=occupied?'Opened in a new page.':'Markdown page opened.';
+    if(imported.missingImages)message.textContent+=` ${imported.missingImages} image(s) could not be embedded; use Add image to restore them.`;
+    if(status.textContent.startsWith('Could not save'))message.textContent+=' Browser storage is full or unavailable. Download the page before closing.';
+  }catch(err){console.error(err);message.textContent='Unable to open this Markdown file. Your existing notes were not replaced.';}
+  finally{uploadMarkdown.disabled=false;markdownFile.value='';}
+});
+
 $('download').addEventListener('click', () => {
   const body = blocks(notes).trimEnd();
   // Markdown has no native heading alignment. Use a real HTML heading with

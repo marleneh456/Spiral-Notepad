@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css"><script src="script.js" defer></script>
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css"><script src="markdown-parser.js" defer></script><script src="script.js" defer></script>
 </head>
 <body>
 <main class="workspace">
@@ -70,6 +70,9 @@
         <button class="wide" type="button" id="table" aria-expanded="false" aria-controls="tableMenu"><span class="tool-icon">▦</span> Insert table <span class="table-chevron" aria-hidden="true">⌄</span></button>
       </section>
       <section class="tool-section file-tools"><h3>Notes</h3>
+        <button class="wide" id="uploadMarkdown" type="button"><svg class="tool-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg> Upload page (.md)</button>
+        <input id="markdownFile" type="file" accept=".md,.markdown,text/markdown" hidden>
+        <p id="importMessage" role="status" hidden></p>
         <button class="wide primary" id="download" type="button">Download page (.md)</button>
         <button class="wide danger" id="clear" type="button">Clear page</button>
         <p>Changes are saved on this device when local storage is available.</p>
