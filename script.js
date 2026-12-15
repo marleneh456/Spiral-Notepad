@@ -1170,6 +1170,44 @@ function paintTable(table,forExport=false) {
 }
 const designDialog=$('tableDesignDialog');
 let designDraft=null, designTarget=null, shadeDraft=new Map(), designCell=null, designSelection=[], borderDraft=new Map();
+// Alignment is a staged table-wide operation. Existing individual cell
+// formatting is untouched unless the user explicitly chooses an alignment.
+let tableAlignmentDraft = null;
+function tableTextCells(table) { return [...table.rows].flatMap(row=>[...row.cells]); }
+function alignTableText(table, alignment) {
+  for (const cell of tableTextCells(table)) {
+    cell.style.textAlign=alignment;
+    cell.removeAttribute('align');
+    for (const el of cell.querySelectorAll('*')) {
+      if (el.closest('table')!==table || el.tagName==='IMG') continue;
+      // Keep separate image positioning intact, but override text-specific
+      // alignment on paragraphs and selection-only text fragments.
+      if (el.children.length===1 && el.firstElementChild.tagName==='IMG' && !el.textContent.trim()) continue;
+      if (fragmentAlignment(el)) setFragmentAlignment(el,alignment);
+      else if (explicitAlignment(el)) {el.style.textAlign=alignment;el.removeAttribute('align');}
+    }
+  }
+}
+function existingTableAlignment(table) {
+  const values=new Set();
+  const normalize=value=>({start:'left',end:'right','-webkit-center':'center','-webkit-left':'left','-webkit-right':'right'}[value]||value);
+  for (const cell of tableTextCells(table)) {
+    values.add(normalize(getComputedStyle(cell).textAlign));
+    for (const el of cell.querySelectorAll('[style],[align],[data-text-alignment]')) {
+      if(el.closest('table')===table && el.textContent.trim() && explicitAlignment(el)) values.add(explicitAlignment(el));
+    }
+  }
+  return values.size===1?[...values][0]:null;
+}
+function refreshTableAlignment() {
+  const current=tableAlignmentDraft||existingTableAlignment(designTarget);
+  for(const b of $('tableAlignmentTools').querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.dataset.tableAlign===current));
+  $('tableAlignmentHint').textContent=tableAlignmentDraft?`All ${tableTextCells(designTarget).length} cells will be aligned ${tableAlignmentDraft}. Click Apply design to save.`:current?`Current alignment: ${current}. Choose an option to align every cell.`:'Mixed alignment. Choose an option to align every cell.';
+}
+$('tableAlignmentTools').addEventListener('click',e=>{
+  const b=e.target.closest('[data-table-align]');if(!b||!designTarget)return;
+  tableAlignmentDraft=b.dataset.tableAlign;refreshDesign();
+});
 function sampleTable(rows=4,cols=4) {
   const t=document.createElement('table');const body=t.createTBody();
   for(let r=0;r<rows;r++){const row=body.insertRow();for(let c=0;c<cols;c++){const cell=row.insertCell();cell.textContent=rows===4&&cols===4?['Header','Sample','Sample','Total'][r]:'—';}}
@@ -1177,6 +1215,7 @@ function sampleTable(rows=4,cols=4) {
 }
 function refreshDesign() {
   if(!designDraft)return;
+  refreshTableAlignment();
   $('designColor').value=designDraft.color;$('designBorders').value=designDraft.borders;
   for(const b of $('designFlags').querySelectorAll('input'))b.checked=designDraft.flags.includes(b.dataset.designFlag);
   for(const b of $('designGallery').querySelectorAll('button')) {
@@ -1189,6 +1228,7 @@ function refreshDesign() {
   for(const [ri,row] of [...designTarget.rows].entries()) {
     const r=body.insertRow();for(const [ci,cell] of [...row.cells].entries()){
       const c=r.insertCell();c.textContent=cell.textContent.trim().slice(0,45)||`Cell ${ri+1}, ${ci+1}`;
+      c.style.textAlign=tableAlignmentDraft||getComputedStyle(cell).textAlign;
       const fill=shadeDraft.has(cell)?shadeDraft.get(cell):cell.dataset.cellShade;if(validColor(fill))c.dataset.cellShade=fill;
       writeCellBorders(c,borderDraft.has(cell)?borderDraft.get(cell):readCellBorders(cell));
     }
@@ -1203,7 +1243,7 @@ for(const preset of designPresets){
 function openTableDesign(){
   capture();const cell=currentCell();if(!cell){alert('Click inside a table first, then choose Table design.');return;}
   hideLinkPreview();closeTableMenu();designCell=cell;designPreviewAnchor=cell;designTarget=cell.closest('table');
-  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);if(!designSelection.length)designSelection=nativeCellSelection(cell);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();
+  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);if(!designSelection.length)designSelection=nativeCellSelection(cell);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();tableAlignmentDraft=null;
   $('borderScope').value=selectedCells.length||designSelection.length>1?'selection':'table';$('borderScope').querySelector('[value=selection]').disabled=!designSelection.length;
   $('borderPattern').value=designDraft.borders;$('borderReplace').checked=true;loadBorderControls();
   $('shadeTarget').value=designSelection.length>1?'selection':'cell';$('shadeTarget').querySelector('[value="selection"]').disabled=false;
@@ -1321,10 +1361,11 @@ $('setShade').addEventListener('click',()=>shadeCells(false));$('resetShade').ad
 $('closeDesign').addEventListener('click',()=>designDialog.close());$('cancelDesign').addEventListener('click',()=>designDialog.close());
 $('tableDesignForm').addEventListener('submit',e=>{
   e.preventDefault();if(!designTarget||!notes.contains(designTarget))return;
+  if(tableAlignmentDraft)alignTableText(designTarget,tableAlignmentDraft);
   writeDesign(designTarget,designDraft);for(const [c,fill] of shadeDraft)if(designTarget.contains(c)){if(validColor(fill))c.dataset.cellShade=fill;else delete c.dataset.cellShade;}
   for(const [c,edges] of borderDraft)if(designTarget.contains(c))writeCellBorders(c,edges);
   const cell=designCell;clearTableSelection();designDialog.close();focusCell(cell);changed();
 });
-designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;shadeDraft.clear();borderDraft.clear();});
+designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;tableAlignmentDraft=null;shadeDraft.clear();borderDraft.clear();});
 
 restore(); changed(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);

@@ -129,6 +129,13 @@
       <label><input type="checkbox" data-design-flag="total"> Total row</label><label><input type="checkbox" data-design-flag="last"> Last column</label>
       <label><input type="checkbox" data-design-flag="rows"> Banded rows</label><label><input type="checkbox" data-design-flag="cols"> Banded columns</label>
     </div>
+    <h3>Table text alignment</h3>
+    <div id="tableAlignmentTools" class="tool-grid three alignment-tools" role="group" aria-label="Align text in the entire table">
+      <button type="button" data-table-align="left" aria-pressed="false" title="Align all table text left"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18 M3 10h12 M3 15h18 M3 20h12"/></svg><span>Left</span></button>
+      <button type="button" data-table-align="center" aria-pressed="false" title="Align all table text center"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18 M6 10h12 M3 15h18 M6 20h12"/></svg><span>Center</span></button>
+      <button type="button" data-table-align="right" aria-pressed="false" title="Align all table text right"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18 M9 10h12 M3 15h18 M9 20h12"/></svg><span>Right</span></button>
+    </div>
+    <p id="tableAlignmentHint" class="design-hint" aria-live="polite">Align all cells in this table at once. Click Apply design to save.</p>
     <h3>Border editing</h3>
     <div class="design-controls"><label>Apply to <select id="borderScope"><option value="table">Entire table</option><option value="cell">Current cell</option><option value="selection">Selected cells</option><option value="row">Current row</option><option value="column">Current column</option></select></label><label>Border layout <select id="borderPattern"></select></label></div>
     <div id="borderGallery" class="border-gallery" role="group" aria-label="Border layouts"></div>

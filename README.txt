@@ -62,3 +62,7 @@ Click a cell, then Insert table → Edit table → Insert or Delete. Choose the 
 
 V26 — precise cell shading
 Click a cell or select text in it, open Table design, then Cell shading > Current cell only. Selected cells only supports Shift+click rectangular ranges and Ctrl/Cmd+click individual cells. Directional options shade the starting cell and the rest of its row or column in that direction. Use the live preview to choose cells (in Selected cells mode, tap/click to toggle). Dashed outlines indicate the shading scope, not exported borders. Set shading, then Apply design.
+
+
+Version 27 — Align all table text
+Click any cell, open Table design, then choose Left, Center or Right in Table text alignment. The live preview updates for all cells, including header cells. Apply design commits the change; Cancel leaves the original alignment unchanged. Individual text alignment outside Table Design still works as before. New rows and columns inherit adjacent alignment. Alignment is saved and exported with the page; HTML-capable Markdown viewers are required for matching formatting.
