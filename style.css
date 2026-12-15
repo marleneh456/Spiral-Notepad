@@ -306,3 +306,15 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #designPreview td { cursor: pointer; }
 #designPreview .shade-target-preview { outline: 2px dashed #1769ac; outline-offset: -3px; }
 #shadeContext { font-weight: 600; }
+
+/* Separate subject notepads — same toolbox styling. */
+.subject-tools label { font-size:12px; font-weight:600; color:#617282; }
+.subject-tools input,.subject-tools select,#newNotepadDialog select { width:100%; min-width:0; padding:9px 10px; border:1px solid #c6cfd5; border-radius:7px; background:#fff; color:#344454; font:inherit; font-size:13px; min-height:38px; }
+.subject-tools p,.subject-help { margin:2px 0 0; color:#617282; font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+.subject-tools a {color:#2b6594;}
+
+/* Whole-subject deletion confirmation. */
+.delete-subject-name { font-size:16px; font-weight:700; overflow-wrap:anywhere; margin:12px 0 4px; }
+.delete-subject-warning { font-size:13px; line-height:1.5; color:#a34040; margin:12px 0; }
+#deleteNotepadDialog .delete-subject-confirm { background:#a34040; border-color:#a34040; color:#fff; }
+#deleteNotepadDialog .delete-subject-confirm:hover { background:#8e3030; color:#fff; }

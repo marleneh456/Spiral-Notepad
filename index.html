@@ -28,6 +28,14 @@
     </div>
     <aside class="toolbox" aria-label="Notebook tools">
       <h2>Notebook tools</h2>
+      <section class="tool-section subject-tools" aria-label="Separate notepads"><h3>Notepads</h3>
+        <label for="subjectName">Current subject</label><input id="subjectName" maxlength="100" autocomplete="off" aria-label="Current notepad subject">
+        <button class="wide" id="newNotepad" type="button"><span class="tool-icon">＋</span> Add new notepad</button>
+        <label for="savedNotepads">Other saved notepads</label><select id="savedNotepads" aria-label="Other saved notepads"></select>
+        <button class="wide" id="openNotepad" type="button" disabled><span class="tool-icon">↗</span> Open notepad</button>
+        <button class="wide danger" id="deleteNotepad" type="button"><span class="tool-icon">×</span> Delete notepad</button>
+        <p id="notepadMessage" role="status" aria-live="polite">Each subject has its own notes and browser title.</p>
+      </section>
       <section class="tool-section"><h3>Text style</h3>
         <div class="tool-grid three">
           <button type="button" data-command="bold" aria-label="Bold" title="Bold (Ctrl+B)"><strong class="symbol">B</strong><span>Bold</span></button>
@@ -148,6 +156,24 @@
     <p class="design-hint" id="shadeContext" aria-live="polite"></p><p class="design-hint">Click a cell or select its text for single-cell shading. Shift+click another cell for a rectangular range; Ctrl+click (Cmd+click on Mac) to pick individual cells. You can also pick cells in the live preview.</p><div class="design-shade-actions"><button type="button" id="setShade">Set shading</button><button type="button" id="resetShade">Remove shading</button></div>
     <h3>Live preview</h3><div id="designPreview" class="design-preview"></div><p id="designMessage" class="design-hint" role="status"></p>
     <div class="dialog-actions"><button type="button" id="cancelDesign">Cancel</button><button class="primary" type="submit">Apply design</button></div>
+  </form>
+</dialog>
+<dialog id="newNotepadDialog" aria-labelledby="newNotepadTitle">
+  <form id="newNotepadForm" method="dialog"><h2 id="newNotepadTitle">Add new notepad</h2>
+    <label>Subject name<input id="newSubjectName" maxlength="100" placeholder="e.g. CompTIA A+" required autocomplete="off"></label>
+    <label>Open in<select id="notepadOpenMode"><option value="window">New browser window</option><option value="tab">New browser tab</option></select></label>
+    <p class="subject-help">Creates a blank notebook with separate tabs, pages and automatic saving.</p>
+    <div class="dialog-actions"><button id="cancelNewNotepad" type="button">Cancel</button><button class="primary" type="submit">Create notepad</button></div>
+  </form>
+</dialog>
+<dialog id="deleteNotepadDialog" aria-labelledby="deleteNotepadTitle">
+  <form id="deleteNotepadForm" method="dialog"><h2 id="deleteNotepadTitle">Delete entire notepad?</h2>
+    <p class="delete-subject-name" id="deleteSubjectName"></p>
+    <p id="deleteSubjectSummary" class="subject-help"></p>
+    <p class="delete-subject-warning">This permanently removes all dividers, pages, text, images and tables in this notepad. Other subjects will not be deleted. This cannot be undone.</p>
+    <p class="subject-help">Download important pages before deleting.</p>
+    <p id="deleteNotepadError" class="delete-subject-warning" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="cancelDeleteNotepad" type="button" autofocus>Cancel</button><button class="delete-subject-confirm" id="confirmDeleteNotepad" type="submit">Delete notepad</button></div>
   </form>
 </dialog>
 <dialog id="insertDialog"><form id="insertForm" method="dialog"><h2 id="dialogTitle"></h2><div id="dialogFields"></div><div class="dialog-actions"><button type="button" id="cancelDialog">Cancel</button><button class="primary" type="submit">Insert</button></div></form></dialog>

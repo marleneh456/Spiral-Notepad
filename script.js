@@ -2,7 +2,132 @@
 const $ = id => document.getElementById(id);
 const heading = $('heading'), notes = $('notes'), binding = $('binding'), notebook = document.querySelector('.notebook');
 const status = $('status'), count = $('count'), dialog = $('insertDialog');
-const storageKey = 'spiral-notepad-v1';
+const mainStorageKey = 'spiral-notepad-v1';
+const subjectPrefix = mainStorageKey + ':subject:';
+const deletedPrefix = mainStorageKey + ':deleted:';
+const launchParams = new URLSearchParams(location.hash.slice(1));
+const requestedId = launchParams.get('notepad') || '';
+const subjectId = /^[a-zA-Z0-9-]{1,80}$/.test(requestedId) && requestedId !== 'main' ? requestedId : 'main';
+const storageKey = subjectId === 'main' ? mainStorageKey : subjectPrefix + subjectId;
+const normalSubject = value => String(value || '').trim().slice(0,100) || 'Untitled notepad';
+let subjectName = subjectId === 'main' ? 'Main notepad' : normalSubject(launchParams.get('subject'));
+let lastStoredRaw = null, lastPayload = '', unsavedSubject = false, externalChange = false;
+let deletedHere = false;
+function isDeleted(id=subjectId){try{return localStorage.getItem(deletedPrefix+id)!==null;}catch{return false;}}
+function makeSubjectId(){return globalThis.crypto?.randomUUID?.() || ('subject-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));}
+function markDeletedElsewhere(){
+  externalChange=true;
+  document.title=`${subjectName} · Deleted elsewhere | Spiral Notepad`;
+  status.textContent='This notepad was deleted in another window. Changes cannot be saved. Download any pages you want to keep, then reopen the app.';
+  $('deleteNotepad').disabled=true;
+}
+function openRemainingSubject(){
+  const next=listSubjects()[0] || {id:makeSubjectId(),name:'Untitled notepad'};
+  // A hash-only navigation would not rerun the script. Reload after replacing
+  // the URL so the next subject gets its own storage key and editor state.
+  history.replaceState(null,'',subjectURL(next.id,next.name));
+  location.reload();
+}
+function browserStatus(label, message) {
+  document.title = `${subjectName} · ${label} | Spiral Notepad`;
+  status.textContent = message;
+  unsavedSubject = label !== 'Saved' && label !== 'Updated elsewhere';
+}
+function updateSubjectField(){ $('subjectName').value = subjectName; }
+function subjectURL(id, name){
+  const url = new URL(location.href);
+  url.hash = id === 'main' ? '' : new URLSearchParams({notepad:id,subject:name}).toString();
+  return url.href;
+}
+function listSubjects(){
+  const entries = [];
+  try {
+    for(let i=0;i<localStorage.length;i++){
+      const key=localStorage.key(i);
+      if(key!==mainStorageKey && !key?.startsWith(subjectPrefix))continue;
+      const id=key===mainStorageKey?'main':key.slice(subjectPrefix.length);
+      if(id===subjectId || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || isDeleted(id))continue;
+      try { const data=JSON.parse(localStorage.getItem(key)); if(!data || typeof data!=='object')continue;
+        entries.push({id,name:normalSubject(data.subjectName || (id==='main'?'Main notepad':'Untitled notepad')),updatedAt:data.updatedAt});
+      }catch{}
+    }
+  }catch{}
+  return entries.sort((a,b)=>a.name.localeCompare(b.name));
+}
+function refreshSubjectList(){
+  const list=$('savedNotepads'), previous=list.value, entries=listSubjects();
+  list.replaceChildren(new Option(entries.length?'Choose a saved notepad':'No other saved notepads',''));
+  for(const entry of entries){const o=new Option(entry.name+' · Saved',entry.id);o.dataset.subject=entry.name;list.add(o);}
+  if(entries.some(e=>e.id===previous))list.value=previous;
+  $('openNotepad').disabled=!list.value;
+}
+function launchSubject(id,name,mode){
+  const url=subjectURL(id,name);
+  const target='spiral-notepad-'+id;
+  let opened=null;
+  try { opened=window.open(url,target,mode==='window'?'popup=yes,width=1250,height=950,resizable=yes,scrollbars=yes':''); }catch{}
+  const msg=$('notepadMessage');
+  msg.replaceChildren();
+  if(opened){msg.textContent=`Opened ${name}. The browser controls whether it appears as a window or tab.`;try{opened.focus();}catch{}}
+  else {msg.append('Browser blocked the new window. ');const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Open '+name;msg.append(a);}
+}
+function configureSubjects(){
+  updateSubjectField();refreshSubjectList();
+  $('subjectName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('subjectName').blur();}});
+  $('subjectName').addEventListener('change',()=>{
+    subjectName=normalSubject($('subjectName').value);updateSubjectField();save();
+  });
+  $('newNotepad').addEventListener('click',()=>{
+    $('newSubjectName').value='';$('newNotepadDialog').showModal();$('newSubjectName').focus();
+  });
+  $('cancelNewNotepad').addEventListener('click',()=>$('newNotepadDialog').close());
+  $('newNotepadForm').addEventListener('submit',e=>{
+    e.preventDefault();const name=$('newSubjectName').value.trim();if(!name)return;
+    const id=makeSubjectId();
+    save();
+    try {localStorage.setItem(subjectPrefix+id,JSON.stringify({version:13,subjectName:name,updatedAt:new Date().toISOString(),pages:[],activeTabId:'',tabSerial:0}));}catch{}
+    const mode=$('notepadOpenMode').value;$('newNotepadDialog').close();refreshSubjectList();launchSubject(id,name,mode);
+  });
+  $('savedNotepads').addEventListener('change',()=>{$('openNotepad').disabled=!$('savedNotepads').value;});
+  $('openNotepad').addEventListener('click',()=>{
+    const select=$('savedNotepads');if(!select.value)return;const opt=select.selectedOptions[0];
+    save();launchSubject(select.value,opt.dataset.subject,$('notepadOpenMode').value);
+  });
+  $('deleteNotepad').addEventListener('click',()=>{
+    if(isDeleted()){markDeletedElsewhere();return;}
+    snapshotPage();
+    $('deleteSubjectName').textContent=subjectName;
+    const total=pages.reduce((n,p)=>n+p.sheets.length,0);
+    $('deleteSubjectSummary').textContent=`${pages.length} divider${pages.length===1?'':'s'} · ${total} page${total===1?'':'s'} in this window.`;
+    $('deleteNotepadError').hidden=true;
+    $('deleteNotepadDialog').showModal();$('cancelDeleteNotepad').focus();
+  });
+  $('cancelDeleteNotepad').addEventListener('click',()=>$('deleteNotepadDialog').close());
+  $('deleteNotepadForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const error=$('deleteNotepadError');
+    try {
+      // Keep a tiny deletion marker so another open copy or old bookmark
+      // cannot recreate the deleted subject by saving stale notes.
+      localStorage.setItem(deletedPrefix+subjectId,'1');
+      try{localStorage.removeItem(storageKey);}catch(err){localStorage.removeItem(deletedPrefix+subjectId);throw err;}
+    }catch(err){error.textContent='Could not delete this notepad from browser storage. Your notes have not been intentionally removed. Check storage permissions and try again.';error.hidden=false;return;}
+    deletedHere=true;unsavedSubject=false;externalChange=true;
+    $('deleteNotepadDialog').close();
+    document.title=`${subjectName} · Deleted | Spiral Notepad`;
+    status.textContent='Notepad deleted.';
+    try{openRemainingSubject();}catch(err){$('notepadMessage').textContent='Notepad deleted. Reload to open a different notepad.';}
+  });
+  window.addEventListener('focus',()=>{if(isDeleted())markDeletedElsewhere();refreshSubjectList();});
+  window.addEventListener('storage',e=>{
+    if(isDeleted()){markDeletedElsewhere();refreshSubjectList();return;}
+    if(e.key===storageKey || e.key===null){
+      try{if(localStorage.getItem(storageKey)!==lastStoredRaw){externalChange=true;browserStatus(unsavedSubject?'Unsaved':'Updated elsewhere','Could not save safely — this notepad changed in another window. Download any unsaved pages, then reload.');}}catch{}
+    }
+    if(e.key===null||e.key===mainStorageKey||e.key?.startsWith(subjectPrefix)||e.key?.startsWith(deletedPrefix))refreshSubjectList();
+  });
+  window.addEventListener('beforeunload',e=>{if(unsavedSubject&&!deletedHere){e.preventDefault();e.returnValue='';}});
+}
 let savedRange = null, dialogType = '';
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function validURL(s) { return /^(https?:\/\/|mailto:)/i.test(s.trim()); }
@@ -116,8 +241,10 @@ function switchTab(id) {
 }
 function restore() {
   let data=null;
-  try { data=JSON.parse(localStorage.getItem(storageKey)||'null'); }
+  try { lastStoredRaw=localStorage.getItem(storageKey); data=JSON.parse(lastStoredRaw||'null'); }
   catch { status.textContent='Local storage unavailable — download to keep your notes'; }
+  if(typeof data?.subjectName==='string')subjectName=normalSubject(data.subjectName);
+  updateSubjectField();
   if(data && Array.isArray(data.pages)) {
     const seen=new Set();
     for(const p of data.pages) {
@@ -135,12 +262,23 @@ function restore() {
   }
   if(Number.isSafeInteger(data?.tabSerial))tabSerial=Math.max(tabSerial,data.tabSerial);
   activeTabId=pages.some(p=>p.id===data?.activeTabId)?data.activeTabId:pages[0].id;
+  // Do not rewrite an unchanged saved subject just because another window opens it.
+  if(data?.version===13 && Array.isArray(data.pages))lastPayload=JSON.stringify({version:13,pages:data.pages,activeTabId:data.activeTabId,tabSerial:data.tabSerial,subjectName:data.subjectName});
   renderTabs(); loadPage(activePage());
 }
 function save() {
   snapshotPage(); refreshTabs();
-  try { localStorage.setItem(storageKey,JSON.stringify({version:13,pages,activeTabId,tabSerial})); status.textContent='Saved on this device'; }
-  catch { status.textContent='Could not save locally — download to keep your notes'; }
+  const state={version:13,pages,activeTabId,tabSerial,subjectName}, payload=JSON.stringify(state);
+  if(deletedHere)return;
+  if(isDeleted()){if(payload!==lastPayload)unsavedSubject=true;markDeletedElsewhere();return;}
+  try {
+    if(externalChange || localStorage.getItem(storageKey)!==lastStoredRaw){
+      externalChange=true;
+      browserStatus(payload===lastPayload?'Updated elsewhere':'Unsaved','Could not save safely — this notepad changed in another window. Download any unsaved pages, then reload.');return;
+    }
+    if(payload!==lastPayload){const raw=JSON.stringify({...state,updatedAt:new Date().toISOString()});localStorage.setItem(storageKey,raw);lastStoredRaw=raw;lastPayload=payload;}
+    browserStatus('Saved','Saved on this device');
+  } catch { browserStatus('Unsaved','Could not save locally — download to keep your notes'); }
 }
 function layout() {
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
@@ -1368,4 +1506,6 @@ $('tableDesignForm').addEventListener('submit',e=>{
 });
 designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;tableAlignmentDraft=null;shadeDraft.clear();borderDraft.clear();});
 
-restore(); changed(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);
+if(isDeleted()){openRemainingSubject();}else{
+restore(); changed(); configureSubjects(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);
+}
