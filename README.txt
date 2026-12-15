@@ -76,3 +76,10 @@ In Notebook tools > Notepads, click Delete notepad to permanently delete the cur
 
 Version 30 — Text size
 Use Text size in the toolbox to change the notebook header (12–64 px), selected text, all regular notes on the current page, one table cell, or all cells in the current table (10–26 px). Table Design also has a staged Table text size option. Sizes are saved and exported with Markdown HTML. Text sizes are bounded to fit existing paper lines.
+
+Version 31 — text formatting persistence
+- Saves explicit inline font weight, italic/normal style, strike/underline and font sizes in addition to semantic formatting tags and alignment.
+- Table theme font weights act as defaults, so manually applied styles (including normal weight in a header) survive repainting and theme changes.
+- Retains editable formatting separately from visual Markdown export CSS, preventing inherited or theme styles from becoming fixed overrides when imported again.
+- Existing notes with intact formatting remain compatible. Previously discarded formatting cannot be recovered automatically.
+- Browser preview regression tests cover actual toolbar commands, per-cell and selected text styles, page switching, simulated storage restoration, table-wide sizing, and Markdown round-trip. Direct file URL navigation was blocked by the test environment.

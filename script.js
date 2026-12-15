@@ -167,9 +167,30 @@ function setFontSize(el,size) {
   el.dataset.fontSize=String(size);el.style.fontSize=size+'px';
 }
 function clearFontSize(el) {delete el.dataset.fontSize;el.style.removeProperty('font-size');}
-function cleanHTML(html) {
+// Keep explicit, safe text formatting separate from the table theme and from
+// the computed presentation CSS written to a downloadable Markdown page.
+function readTextStyle(el, exported=false) {
+  let source=el.style;
+  if(exported){
+    source=document.createElement('span').style;
+    try{const data=JSON.parse(el.dataset.spiralTextStyle||'{}');
+      for(const prop of ['font-weight','font-style','text-decoration-line','font-size'])if(typeof data[prop]==='string')source.setProperty(prop,data[prop]);
+    }catch{}
+  }
+  const style={};
+  const weight=source.fontWeight;
+  if(/^(normal|bold|[1-9]00)$/.test(weight))style['font-weight']=weight;
+  if(/^(normal|italic|oblique)$/.test(source.fontStyle))style['font-style']=source.fontStyle;
+  const decoration=source.textDecorationLine||source.textDecoration;
+  if(/^(none|(?:underline|line-through|overline)(?: (?:underline|line-through|overline))*)$/.test(decoration))style['text-decoration-line']=decoration;
+  const m=/^(\d+(?:\.\d+)?)px$/.exec(source.fontSize);
+  if(m&&Number(m[1])>=10&&Number(m[1])<=26)style['font-size']=m[1]+'px';
+  return style;
+}
+function applyTextStyle(el,style){for(const [key,value] of Object.entries(style))el.style.setProperty(key,value);}
+function cleanHTML(html, exported=false) {
   const template = document.createElement('template'); template.innerHTML = html;
-  const allowed = new Set('DIV P BR B STRONG I EM S STRIKE DEL U SPAN H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE A TABLE THEAD TBODY TFOOT TR TH TD IMG'.split(' '));
+  const allowed = new Set('DIV P BR B STRONG I EM S STRIKE DEL U SPAN FONT H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE A TABLE THEAD TBODY TFOOT TR TH TD IMG'.split(' '));
   for (const el of [...template.content.querySelectorAll('*')]) {
     if (['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG'].includes(el.tagName)) { el.remove(); continue; }
     if (!allowed.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
@@ -177,19 +198,31 @@ function cleanHTML(html) {
     const src=el.getAttribute('src')||'', alt=el.getAttribute('alt')||'';
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
     const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
-    const fontSize = checkedFontSize(el.dataset.fontSize);
+    const textStyle=readTextStyle(el,exported);
+    // Older native HTML editing can produce <font size=...>. Convert it to
+    // an editable span with a safe pixel size rather than discarding it.
+    const legacySize=el.tagName==='FONT'?({1:10,2:13,3:16,4:18,5:24,6:26,7:26}[el.getAttribute('size')]):null;
+    const fontSize = checkedFontSize(el.dataset.fontSize) ?? checkedFontSize(textStyle['font-size']?.replace(/px$/,'')) ?? legacySize;
+    delete textStyle['font-size'];
     const tableDesign = el.tagName==='TABLE' ? readDesign(el) : null;
     const cellShade = el.matches('td,th') && validColor(el.dataset.cellShade) ? el.dataset.cellShade : '';
     const cellBorders = el.matches('td,th') ? readCellBorders(el) : null;
     for (const attr of [...el.attributes]) el.removeAttribute(attr.name);
     if(tableDesign)writeDesign(el,tableDesign);
-    if(fontSize!==null && el.tagName!=='IMG')setFontSize(el,fontSize);
+    if(el.tagName!=='IMG'){
+      applyTextStyle(el,textStyle);
+      if(fontSize!=null)setFontSize(el,fontSize);
+    }
     if(cellShade)el.dataset.cellShade=cellShade;
     if(cellBorders)writeCellBorders(el,cellBorders);
     if (alignment) el.style.textAlign = alignment;
     if (fragment) setFragmentAlignment(el, fragment);
     if (el.tagName === 'A' && validURL(href)) el.setAttribute('href', href);
     if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);}
+    if(el.tagName==='FONT'){
+      const span=document.createElement('span');for(const attr of el.attributes)span.setAttribute(attr.name,attr.value);
+      span.append(...el.childNodes);el.replaceWith(span);
+    }
   }
   return template.innerHTML;
 }
@@ -605,7 +638,7 @@ function parseMarkdownPage(source, filename) {
         missingImages++;
       }
     }
-    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML),missingImages,headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize)};
+    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML,exportedNotes.dataset.spiralTextFormat==='31'),missingImages,headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize)};
   }
   // Ignore unsafe active content, including embedded documents and SVG.
   for (const el of fragment.querySelectorAll('script,style,iframe,object,embed,svg,math,template,link,meta,base,form,video,audio,source')) el.remove();
@@ -684,10 +717,11 @@ function exportMarkdownPage() {
     paperWidth = Math.ceil(notes.getBoundingClientRect().width);
   const body = document.createElement('div');
   body.dataset.spiralNotepadExport = '18';
+  body.dataset.spiralTextFormat = '31';
   if(checkedFontSize(notes.dataset.fontSize)!==null)body.dataset.fontSize=notes.dataset.fontSize;
   body.innerHTML = cleanHTML(notes.innerHTML);
   const originals = [...notes.querySelectorAll('*')], copies = [...body.querySelectorAll('*')];
-  const sameStructure = originals.length === copies.length && originals.every((el,i)=>el.tagName===copies[i].tagName);
+  const sameStructure = originals.length === copies.length && originals.every((el,i)=>el.tagName===copies[i].tagName || (el.tagName==='FONT'&&copies[i].tagName==='SPAN'));
   const copyProperties = (el, computed, props) => {
     for (const prop of props) {
       const value = computed.getPropertyValue(prop);
@@ -698,6 +732,11 @@ function exportMarkdownPage() {
   const blockSpacing = ['display','margin-top','margin-bottom','margin-left','margin-right','padding-top','padding-bottom','padding-left','padding-right'];
   for (let i=0;i<copies.length;i++) {
     const el=copies[i], live=sameStructure?originals[i]:null, computed=live?getComputedStyle(live):null;
+    // Store the editable style before adding computed display CSS. Reimport
+    // uses this metadata, so inherited font sizes and theme bolding do not
+    // become permanent per-cell overrides.
+    const explicit=readTextStyle(el);
+    if(Object.keys(explicit).length)el.dataset.spiralTextStyle=JSON.stringify(explicit);
     if (computed) {
       copyProperties(el,computed,typography);
       if (el.matches('div,p,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,span[data-text-alignment]')) copyProperties(el,computed,blockSpacing);
@@ -875,13 +914,14 @@ function blankCell(row,index,source=null) {
     writeCellBorders(c,readCellBorders(source));
     const alignment=explicitAlignment(source);if(alignment)c.style.textAlign=alignment;
     const size=checkedFontSize(source.dataset.fontSize);if(size!==null)setFontSize(c,size);
+    const style=readTextStyle(source);delete style['font-size'];applyTextStyle(c,style);
   }
   c.append(document.createElement('br'));return c;
 }
 function normalizeHeaders(table) {
   for(const [i,row] of [...table.rows].entries()) for(const cell of [...row.cells]) {
     const tag=i===0?'TH':'TD';if(cell.tagName===tag)continue;
-    const replacement=document.createElement(tag);while(cell.firstChild)replacement.append(cell.firstChild);if(explicitAlignment(cell))replacement.style.textAlign=explicitAlignment(cell);if(validColor(cell.dataset.cellShade))replacement.dataset.cellShade=cell.dataset.cellShade;const size=checkedFontSize(cell.dataset.fontSize);if(size!==null)setFontSize(replacement,size);writeCellBorders(replacement,readCellBorders(cell));cell.replaceWith(replacement);
+    const replacement=document.createElement(tag);while(cell.firstChild)replacement.append(cell.firstChild);if(explicitAlignment(cell))replacement.style.textAlign=explicitAlignment(cell);if(validColor(cell.dataset.cellShade))replacement.dataset.cellShade=cell.dataset.cellShade;const size=checkedFontSize(cell.dataset.fontSize);if(size!==null)setFontSize(replacement,size);writeCellBorders(replacement,readCellBorders(cell));const style=readTextStyle(cell);delete style['font-size'];applyTextStyle(replacement,style);cell.replaceWith(replacement);
   }
 }
 function removeWholeTable(table) {
@@ -1311,7 +1351,10 @@ function paintTable(table,forExport=false) {
       if(emphasized)fill=['accent','strong'].includes(d.style)?d.color:soft;
       if(validColor(c.dataset.cellShade))fill=c.dataset.cellShade;
       c.style.backgroundColor=fill;c.style.color=inkFor(fill);
-      c.style.fontWeight=emphasized?'700':'400';
+      // Theme weight is a default, not an override of the user's formatting.
+      // Export needs an inline fallback because it has no notebook stylesheet.
+      c.dataset.tableThemeWeight=emphasized?'700':'400';
+      if(forExport && !c.style.fontWeight)c.style.fontWeight=c.dataset.tableThemeWeight;
       for(const side of borderSides){
         const neighbor=neighborCell(table,c,side), own=overrides.get(c)[side], other=neighbor?overrides.get(neighbor)?.[oppositeSide[side]]:undefined;
         // Shared edges are painted on both cells, including an explicit removal.
@@ -1387,6 +1430,7 @@ function refreshDesign() {
     const r=body.insertRow();for(const [ci,cell] of [...row.cells].entries()){
       const c=r.insertCell();c.textContent=cell.textContent.trim().slice(0,45)||`Cell ${ri+1}, ${ci+1}`;
       c.style.textAlign=tableAlignmentDraft||getComputedStyle(cell).textAlign;
+      applyTextStyle(c,readTextStyle(cell));
       c.style.fontSize=tableFontSizeDraft!==null?tableFontSizeDraft+'px':getComputedStyle(cell).fontSize;
       const fill=shadeDraft.has(cell)?shadeDraft.get(cell):cell.dataset.cellShade;if(validColor(fill))c.dataset.cellShade=fill;
       writeCellBorders(c,borderDraft.has(cell)?borderDraft.get(cell):readCellBorders(cell));
@@ -1534,7 +1578,7 @@ function sizeCell(cell,size) {
   setFontSize(cell,size);
   for(const el of cell.querySelectorAll('*')){
     if(el.closest('table')!==cell.closest('table')||el.matches('img,table'))continue;
-    if(el.hasAttribute('data-font-size'))clearFontSize(el);
+    if(el.hasAttribute('data-font-size')||el.style.fontSize)clearFontSize(el);
     if(el.matches('h1,h2,h3,h4,h5,h6'))setFontSize(el,size);
   }
 }
@@ -1595,7 +1639,7 @@ $('textSizeForm').addEventListener('submit',e=>{
   if(scope==='header')setFontSize(heading,size);
   else if(scope==='notes'){
     setFontSize(notes,size);
-    for(const el of notes.querySelectorAll('[data-font-size],h1,h2,h3,h4,h5,h6'))if(!el.closest('table')){
+    for(const el of notes.querySelectorAll('[data-font-size],[style],h1,h2,h3,h4,h5,h6'))if(!el.closest('table')){
       clearFontSize(el);if(el.matches('h1,h2,h3,h4,h5,h6'))setFontSize(el,size);
     }
   }else if(scope==='selection')result=sizeSelectedRange(ctx.range,size);
