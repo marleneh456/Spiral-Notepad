@@ -344,3 +344,8 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #customTextColor { width: 75px; height:44px; padding:4px; cursor:pointer; }
 #textColorPreview { font-size:20px; line-height:1.5; white-space:pre-wrap; }
 #textColorPalette { margin-bottom:0; }
+
+/* Fixed-size vector icon: avoids mobile emoji expansion and label overlap. */
+#textSize { gap: 10px; }
+#textSize .text-size-icon { display: block; flex: 0 0 24px; width: 24px; min-width: 24px; height: 24px; }
+#textSize > span { min-width: 0; }
