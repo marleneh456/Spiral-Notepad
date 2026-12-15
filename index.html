@@ -43,6 +43,7 @@
           <button type="button" data-command="strikeThrough" aria-label="Strikethrough"><s class="symbol">S</s><span>Strike</span></button>
         </div>
         <button class="wide" type="button" id="textSize"><span class="tool-icon">A↕</span> Text size</button>
+        <button class="wide" type="button" id="fontFamily"><span class="tool-icon">Aa</span> Font family</button>
         <button class="wide" type="button" id="removeFormat"><span class="tool-icon">Aᵡ</span> Clear formatting</button>
       </section>
       <section class="tool-section"><h3>Text alignment</h3>
@@ -148,6 +149,9 @@
     <h3>Table text size</h3>
     <div class="design-controls"><label>All cells (px)<select id="tableFontSize"><option value="">Keep existing sizes</option><option value="10">10 px</option><option value="11">11 px</option><option value="12">12 px</option><option value="13">13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="17">17 px</option><option value="18">18 px</option><option value="19">19 px</option><option value="20">20 px</option><option value="21">21 px</option><option value="22">22 px</option><option value="23">23 px</option><option value="24">24 px</option><option value="25">25 px</option><option value="26">26 px</option></select></label></div>
     <p class="design-hint">Changes every cell, including the header row. New cells inherit this size.</p>
+    <h3>Table font family</h3>
+    <div class="design-controls"><label>All cells<select id="tableFontFamily"></select></label></div>
+    <p class="design-hint">Changes the font of all cells when you apply the design.</p>
     <h3>Border editing</h3>
     <div class="design-controls"><label>Apply to <select id="borderScope"><option value="table">Entire table</option><option value="cell">Current cell</option><option value="selection">Selected cells</option><option value="row">Current row</option><option value="column">Current column</option></select></label><label>Border layout <select id="borderPattern"></select></label></div>
     <div id="borderGallery" class="border-gallery" role="group" aria-label="Border layouts"></div>
@@ -231,6 +235,18 @@
       <div class="size-preview" id="textSizePreview">Sample text</div>
     </div>
     <div class="dialog-actions"><button type="button" id="cancelTextSize">Cancel</button><button class="primary" type="submit">Apply size</button></div>
+  </form>
+</dialog>
+<dialog id="fontFamilyDialog" aria-labelledby="fontFamilyTitle">
+  <form id="fontFamilyForm">
+    <h2 id="fontFamilyTitle">Font family</h2>
+    <div class="size-fields">
+      <label>Apply to<select id="fontFamilyTarget"><option value="header">Notebook header</option><option value="selection">Selected text only (paper or table)</option><option value="notes">All regular text on this page</option><option value="cell">Current table cell</option><option value="table">Entire current table</option><option value="page">Entire page (header, notes and tables)</option></select></label>
+      <label>Font<select id="fontFamilyValue"></select></label>
+      <div class="size-preview" id="fontFamilyPreview">Sample text</div>
+      <p class="design-hint">Uses fonts installed on this device. If a font is unavailable, a similar fallback is used. No internet is required.</p>
+    </div>
+    <div class="dialog-actions"><button type="button" id="cancelFontFamily">Cancel</button><button class="primary" type="submit">Apply font</button></div>
   </form>
 </dialog>
 </body></html>

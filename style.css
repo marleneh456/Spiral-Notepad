@@ -333,3 +333,8 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 /* Theme font weights are defaults; explicitly styled cell text takes priority. */
 [data-table-theme-weight="700"] { font-weight: 700; }
 [data-table-theme-weight="400"] { font-weight: 400; }
+
+/* Regular notes and table typography can be changed independently. */
+#notes table { font-family: "Segoe UI", Arial, sans-serif; }
+#fontFamilyPreview { font-size: 22px; line-height: 1.5; }
+#fontFamilyValue { font-size: 16px; }

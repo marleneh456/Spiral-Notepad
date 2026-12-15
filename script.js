@@ -159,6 +159,30 @@ function setImageAlignment(el, alignment) {
   el.style.marginLeft=alignment==='left'?'0':'auto';
   el.style.marginRight=alignment==='right'?'0':'auto';
 }
+// Local system fonts only; safe canonical stacks keep imports inert and offline.
+const fontFamilies = new Map([
+  ['Arial','Arial, sans-serif'],['Calibri','Calibri, Arial, sans-serif'],
+  ['Aptos','Aptos, Calibri, Arial, sans-serif'],['Segoe UI','"Segoe UI", Arial, sans-serif'],
+  ['Verdana','Verdana, sans-serif'],['Tahoma','Tahoma, sans-serif'],
+  ['Trebuchet MS','"Trebuchet MS", sans-serif'],['Georgia','Georgia, serif'],
+  ['Times New Roman','"Times New Roman", serif'],['Cambria','Cambria, Georgia, serif'],
+  ['Garamond','Garamond, Georgia, serif'],['Palatino Linotype','"Palatino Linotype", Georgia, serif'],
+  ['Courier New','"Courier New", monospace'],['Consolas','Consolas, monospace'],
+  ['Lucida Console','"Lucida Console", monospace'],['Comic Sans MS','"Comic Sans MS", cursive'],
+  ['Century Gothic','"Century Gothic", Arial, sans-serif'],['Impact','Impact, sans-serif'],
+  ['serif','serif'],['sans-serif','sans-serif'],['monospace','monospace']
+]);
+function checkedFontFamily(value){
+  if(typeof value!=='string')return '';
+  const first=value.split(',')[0].trim().replace(/^["']|["']$/g,'').toLowerCase();
+  for(const [name,stack] of fontFamilies)if(name.toLowerCase()===first)return stack;
+  return '';
+}
+function setFontFamily(el,value){const family=checkedFontFamily(value);if(family)el.style.fontFamily=family;else el.style.removeProperty('font-family');}
+function populateFontOptions(select,first){
+  select.replaceChildren(new Option(first,''));
+  for(const [name,stack] of fontFamilies){const o=new Option(name,stack);o.style.fontFamily=stack;select.append(o);}
+}
 function checkedFontSize(value,header=false) {
   if (value==null || value==='') return null;
   const n=Number(value);return Number.isInteger(n)&&n>=(header?12:10)&&n<=(header?64:26)?n:null;
@@ -174,10 +198,11 @@ function readTextStyle(el, exported=false) {
   if(exported){
     source=document.createElement('span').style;
     try{const data=JSON.parse(el.dataset.spiralTextStyle||'{}');
-      for(const prop of ['font-weight','font-style','text-decoration-line','font-size'])if(typeof data[prop]==='string')source.setProperty(prop,data[prop]);
+      for(const prop of ['font-weight','font-style','text-decoration-line','font-size','font-family'])if(typeof data[prop]==='string')source.setProperty(prop,data[prop]);
     }catch{}
   }
   const style={};
+  const family=checkedFontFamily(source.fontFamily);if(family)style['font-family']=family;
   const weight=source.fontWeight;
   if(/^(normal|bold|[1-9]00)$/.test(weight))style['font-weight']=weight;
   if(/^(normal|italic|oblique)$/.test(source.fontStyle))style['font-style']=source.fontStyle;
@@ -190,7 +215,7 @@ function readTextStyle(el, exported=false) {
 function applyTextStyle(el,style){for(const [key,value] of Object.entries(style))el.style.setProperty(key,value);}
 // The header is a single-line input: apply formatting to the whole title.
 // Keep only validated explicit formatting; its centered alignment stays fixed.
-const headerStyleProps=['font-weight','font-style','text-decoration-line'];
+const headerStyleProps=['font-weight','font-style','text-decoration-line','font-family'];
 function safeHeaderStyle(value){
   const el=document.createElement('span');
   for(const key of headerStyleProps)if(typeof value?.[key]==='string')el.style.setProperty(key,value[key]);
@@ -220,6 +245,7 @@ function cleanHTML(html, exported=false) {
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
     const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
     const textStyle=readTextStyle(el,exported);
+    if(!exported&&el.tagName==='FONT'&&!textStyle['font-family']){const family=checkedFontFamily(el.getAttribute('face'));if(family)textStyle['font-family']=family;}
     // Older native HTML editing can produce <font size=...>. Convert it to
     // an editable span with a safe pixel size rather than discarding it.
     const legacySize=el.tagName==='FONT'?({1:10,2:13,3:16,4:18,5:24,6:26,7:26}[el.getAttribute('size')]):null;
@@ -294,6 +320,7 @@ function snapshotPage() {
   const hs=checkedFontSize(heading.dataset.fontSize,true), ns=checkedFontSize(notes.dataset.fontSize);
   if(hs!==null)sheet.headerSize=hs;else delete sheet.headerSize;
   if(ns!==null)sheet.noteSize=ns;else delete sheet.noteSize;
+  const family=checkedFontFamily(notes.style.fontFamily);if(family)sheet.noteFamily=family;else delete sheet.noteFamily;
 }
 function loadPage(page) {
   hideLinkPreview();
@@ -301,6 +328,7 @@ function loadPage(page) {
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
   activeTabId=page.id; const sheet=activeSheet(); heading.value=sheet.heading; restoreHeaderStyle(sheet.headerStyle); notes.innerHTML=cleanHTML(sheet.html);
+  setFontFamily(notes,sheet.noteFamily);
   for(const [el,value,isHeader] of [[heading,sheet.headerSize,true],[notes,sheet.noteSize,false]]){
     clearFontSize(el);const size=checkedFontSize(value,isHeader);if(size!==null)setFontSize(el,size);
   }
@@ -322,7 +350,7 @@ function restore() {
     for(const p of data.pages) {
       if(!p||typeof p.id!=='string'||!/^page-\d+$/.test(p.id)||seen.has(p.id))continue;
       seen.add(p.id); tabSerial=Math.max(tabSerial,Number(p.id.slice(5)));
-      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?cleanHTML(x.html):'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{})}));
+      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?cleanHTML(x.html):'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{}),...(checkedFontFamily(x.noteFamily)?{noteFamily:checkedFontFamily(x.noteFamily)}:{})}));
       if(!sheets.length)sheets.push({heading:'',html:''});
       pages.push({id:p.id,label:typeof p.label==='string'&&p.label.trim()?p.label:'Header',color:validColor(p.color)?p.color:tabPalette[0],sheets,sheetIndex:Number.isInteger(p.sheetIndex)?Math.max(0,Math.min(sheets.length-1,p.sheetIndex)):0});
     }
@@ -670,7 +698,7 @@ function parseMarkdownPage(source, filename) {
         missingImages++;
       }
     }
-    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML,exportedNotes.dataset.spiralTextFormat==='31'),missingImages,headerStyle:safeHeaderStyle(readTextStyle(exportedTitle,exportedNotes.dataset.spiralTextFormat==='31')),headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize)};
+    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML,exportedNotes.dataset.spiralTextFormat==='31'),missingImages,headerStyle:safeHeaderStyle(readTextStyle(exportedTitle,exportedNotes.dataset.spiralTextFormat==='31')),headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize),noteFamily:checkedFontFamily(exportedNotes.dataset.noteFamily)};
   }
   // Ignore unsafe active content, including embedded documents and SVG.
   for (const el of fragment.querySelectorAll('script,style,iframe,object,embed,svg,math,template,link,meta,base,form,video,audio,source')) el.remove();
@@ -728,7 +756,7 @@ markdownFile.addEventListener('change',async()=>{
     if(activePage()!==tab||activeSheet()!==sheet){message.textContent='The active page changed. Please upload the file again.';return;}
     snapshotPage();
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table'));
-    const target={heading:imported.heading,html:imported.html,headerSize:imported.headerSize,headerStyle:imported.headerStyle,noteSize:imported.noteSize};
+    const target={heading:imported.heading,html:imported.html,headerSize:imported.headerSize,headerStyle:imported.headerStyle,noteSize:imported.noteSize,noteFamily:imported.noteFamily};
     if(occupied){tab.sheets.push(target);tab.sheetIndex=tab.sheets.length-1;}
     else tab.sheets[tab.sheetIndex]=target;
     loadPage(tab);
@@ -750,6 +778,7 @@ function exportMarkdownPage() {
   const body = document.createElement('div');
   body.dataset.spiralNotepadExport = '18';
   body.dataset.spiralTextFormat = '31';
+  const pageFamily=checkedFontFamily(notes.style.fontFamily);if(pageFamily)body.dataset.noteFamily=pageFamily;
   if(checkedFontSize(notes.dataset.fontSize)!==null)body.dataset.fontSize=notes.dataset.fontSize;
   body.innerHTML = cleanHTML(notes.innerHTML);
   const originals = [...notes.querySelectorAll('*')], copies = [...body.querySelectorAll('*')];
@@ -1406,6 +1435,7 @@ let designDraft=null, designTarget=null, shadeDraft=new Map(), designCell=null, 
 // formatting is untouched unless the user explicitly chooses an alignment.
 let tableAlignmentDraft = null;
 let tableFontSizeDraft=null;
+let tableFontFamilyDraft=null;
 function tableTextCells(table) { return [...table.rows].flatMap(row=>[...row.cells]); }
 function alignTableText(table, alignment) {
   for (const cell of tableTextCells(table)) {
@@ -1450,6 +1480,7 @@ function refreshDesign() {
   if(!designDraft)return;
   refreshTableAlignment();
   $('tableFontSize').value=tableFontSizeDraft===null?'':String(tableFontSizeDraft);
+  $('tableFontFamily').value=tableFontFamilyDraft||'';
   $('designColor').value=designDraft.color;$('designBorders').value=designDraft.borders;
   for(const b of $('designFlags').querySelectorAll('input'))b.checked=designDraft.flags.includes(b.dataset.designFlag);
   for(const b of $('designGallery').querySelectorAll('button')) {
@@ -1465,6 +1496,7 @@ function refreshDesign() {
       c.style.textAlign=tableAlignmentDraft||getComputedStyle(cell).textAlign;
       applyTextStyle(c,readTextStyle(cell));
       c.style.fontSize=tableFontSizeDraft!==null?tableFontSizeDraft+'px':getComputedStyle(cell).fontSize;
+      c.style.fontFamily=tableFontFamilyDraft||getComputedStyle(cell).fontFamily;
       const fill=shadeDraft.has(cell)?shadeDraft.get(cell):cell.dataset.cellShade;if(validColor(fill))c.dataset.cellShade=fill;
       writeCellBorders(c,borderDraft.has(cell)?borderDraft.get(cell):readCellBorders(cell));
     }
@@ -1479,7 +1511,7 @@ for(const preset of designPresets){
 function openTableDesign(){
   capture();const cell=currentCell();if(!cell){alert('Click inside a table first, then choose Table design.');return;}
   hideLinkPreview();closeTableMenu();designCell=cell;designPreviewAnchor=cell;designTarget=cell.closest('table');
-  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);if(!designSelection.length)designSelection=nativeCellSelection(cell);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();tableAlignmentDraft=null;tableFontSizeDraft=null;
+  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);if(!designSelection.length)designSelection=nativeCellSelection(cell);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();tableAlignmentDraft=null;tableFontSizeDraft=null;tableFontFamilyDraft=null;
   $('borderScope').value=selectedCells.length||designSelection.length>1?'selection':'table';$('borderScope').querySelector('[value=selection]').disabled=!designSelection.length;
   $('borderPattern').value=designDraft.borders;$('borderReplace').checked=true;loadBorderControls();
   $('shadeTarget').value=designSelection.length>1?'selection':'cell';$('shadeTarget').querySelector('[value="selection"]').disabled=false;
@@ -1487,6 +1519,8 @@ function openTableDesign(){
 }
 $('tableDesign').addEventListener('click',openTableDesign);
 $('tableFontSize').addEventListener('change',e=>{tableFontSizeDraft=checkedFontSize(e.target.value);refreshDesign();});
+populateFontOptions($('tableFontFamily'),'Keep existing fonts');
+$('tableFontFamily').addEventListener('change',e=>{tableFontFamilyDraft=checkedFontFamily(e.target.value)||null;refreshDesign();});
 let designPreviewAnchor=null;
 $('designPreview').addEventListener('click',e=>{
   const p=e.target.closest('td,th');if(!p||!designTarget)return;
@@ -1600,11 +1634,12 @@ $('tableDesignForm').addEventListener('submit',e=>{
   e.preventDefault();if(!designTarget||!notes.contains(designTarget))return;
   if(tableAlignmentDraft)alignTableText(designTarget,tableAlignmentDraft);
   if(tableFontSizeDraft!==null)sizeWholeTable(designTarget,tableFontSizeDraft);
+  if(tableFontFamilyDraft)fontWholeTable(designTarget,tableFontFamilyDraft);
   writeDesign(designTarget,designDraft);for(const [c,fill] of shadeDraft)if(designTarget.contains(c)){if(validColor(fill))c.dataset.cellShade=fill;else delete c.dataset.cellShade;}
   for(const [c,edges] of borderDraft)if(designTarget.contains(c))writeCellBorders(c,edges);
   const cell=designCell;clearTableSelection();designDialog.close();focusCell(cell);changed();
 });
-designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;tableAlignmentDraft=null;tableFontSizeDraft=null;shadeDraft.clear();borderDraft.clear();});
+designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;tableAlignmentDraft=null;tableFontSizeDraft=null;tableFontFamilyDraft=null;shadeDraft.clear();borderDraft.clear();});
 
 // Font sizing: keep individual runs editable and preserve the fixed paper grid.
 function sizeCell(cell,size) {
@@ -1616,7 +1651,7 @@ function sizeCell(cell,size) {
   }
 }
 function sizeWholeTable(table,size){for(const cell of tableTextCells(table))sizeCell(cell,size);}
-function sizeSelectedRange(range,size){
+function formatSelectedRange(range,apply){
   if(!inNotes(range)||range.collapsed)return null;
   const walker=document.createTreeWalker(notes,NodeFilter.SHOW_TEXT), parts=[];
   while(walker.nextNode()){
@@ -1628,11 +1663,12 @@ function sizeSelectedRange(range,size){
   for(const {n,start,end} of parts.reverse()){
     if(end<n.length)n.splitText(end);
     const selected=start?n.splitText(start):n;
-    const span=document.createElement('span');setFontSize(span,size);selected.replaceWith(span);span.append(selected);spans.unshift(span);
+    const span=document.createElement('span');apply(span);selected.replaceWith(span);span.append(selected);spans.unshift(span);
   }
   if(!spans.length)return null;
   const result=document.createRange();result.setStart(spans[0],0);result.setEnd(spans.at(-1),spans.at(-1).childNodes.length);return result;
 }
+function sizeSelectedRange(range,size){return formatSelectedRange(range,span=>setFontSize(span,size));}
 const sizeDialog=$('textSizeDialog'),sizeTarget=$('textSizeTarget'),sizeValue=$('textSizeValue');
 let sizeContext=null;
 function updateSizePreview(){
@@ -1686,6 +1722,75 @@ $('textSizeForm').addEventListener('submit',e=>{
   changed();
 });
 sizeDialog.addEventListener('close',()=>{sizeContext=null;});
+
+// Font family changes never modify size, weight, alignment, or table colors.
+function fontCell(cell,family){
+  setFontFamily(cell,family);
+  for(const el of cell.querySelectorAll('[style]'))if(el.closest('table')===cell.closest('table')&&!el.matches('img,table'))setFontFamily(el,'');
+}
+function fontWholeTable(table,family){
+  setFontFamily(table,family);
+  for(const el of table.querySelectorAll('[style]'))if(el.closest('table')===table&&!el.matches('img'))setFontFamily(el,'');
+  // Store on cells too, so inserting and converting header cells copies the font.
+  for(const cell of tableTextCells(table))fontCell(cell,family);
+}
+function fontRegularNotes(family){
+  setFontFamily(notes,family);
+  for(const el of notes.querySelectorAll('[style]'))if(!el.closest('table')&&!el.matches('img'))setFontFamily(el,'');
+}
+const familyDialog=$('fontFamilyDialog'),familyTarget=$('fontFamilyTarget'),familyValue=$('fontFamilyValue');
+let familyContext=null;
+populateFontOptions(familyValue,'Default font');
+function refreshFamilyPreview(){
+  const scope=familyTarget.value,preview=$('fontFamilyPreview');
+  const value=familyValue.value;
+  preview.style.fontFamily=value||(scope==='header'?'Georgia, serif':'"Segoe UI", Arial, sans-serif');
+  preview.style.fontWeight=scope==='header'?'600':'400';
+  preview.textContent=scope==='header'?'Sample header':'The quick brown fox jumps over the lazy dog. 0123456789';
+  familyValue.style.fontFamily=preview.style.fontFamily;
+}
+function configureFamilyTarget(){
+  const scope=familyTarget.value,ctx=familyContext;
+  let el=scope==='header'?heading:scope==='notes'||scope==='page'?notes:scope==='cell'||scope==='table'?ctx.cell:ctx.range?.startContainer;
+  if(el?.nodeType===3)el=el.parentElement;
+  familyValue.value=checkedFontFamily(getComputedStyle(el||notes).fontFamily);
+  refreshFamilyPreview();
+}
+$('fontFamily').addEventListener('click',()=>{
+  const headerFocused=document.activeElement===heading;capture();
+  const range=inNotes(savedRange)?savedRange.cloneRange():null,cell=headerFocused?null:currentCell();
+  familyContext={sheet:activeSheet(),range,cell};
+  familyTarget.querySelector('[value=selection]').disabled=headerFocused||!range||range.collapsed||!range.toString();
+  for(const scope of ['cell','table'])familyTarget.querySelector(`[value=${scope}]`).disabled=!cell;
+  familyTarget.value=headerFocused?'header':!familyTarget.querySelector('[value=selection]').disabled?'selection':cell?'cell':'notes';
+  configureFamilyTarget();familyDialog.showModal();
+});
+familyTarget.addEventListener('change',configureFamilyTarget);familyValue.addEventListener('change',refreshFamilyPreview);
+$('cancelFontFamily').addEventListener('click',()=>familyDialog.close());
+$('fontFamilyForm').addEventListener('submit',e=>{
+  e.preventDefault();const ctx=familyContext,scope=familyTarget.value;
+  if(!ctx||activeSheet()!==ctx.sheet)return;
+  // For selected runs and cells, a default choice uses an explicit default
+  // stack to override any surrounding custom font.
+  const family=checkedFontFamily(familyValue.value),fallback='"Segoe UI", Arial, sans-serif';
+  let result=null;
+  if(scope==='header')setFontFamily(heading,family);
+  else if(scope==='notes')fontRegularNotes(family);
+  else if(scope==='page'){
+    setFontFamily(heading,family);fontRegularNotes(family);
+    for(const table of notes.querySelectorAll('table'))fontWholeTable(table,family||fallback);
+  }else if(scope==='selection')result=formatSelectedRange(ctx.range,span=>setFontFamily(span,family||fallback));
+  else if(ctx.cell&&notes.contains(ctx.cell)){
+    if(scope==='cell')fontCell(ctx.cell,family||fallback);
+    else if(scope==='table')fontWholeTable(ctx.cell.closest('table'),family||fallback);
+  }
+  familyDialog.close();
+  if(scope==='header')heading.focus({preventScroll:true});
+  else if(result){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
+  else if(ctx.cell&&notes.contains(ctx.cell)&&['cell','table'].includes(scope))focusCell(ctx.cell);
+  changed();
+});
+familyDialog.addEventListener('close',()=>{familyContext=null;});
 
 if(isDeleted()){openRemainingSubject();}else{
 restore(); changed(); configureSubjects(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);

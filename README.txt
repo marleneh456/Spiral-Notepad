@@ -1,4 +1,4 @@
-SPIRAL NOTEPAD — Version 19
+SPIRAL NOTEPAD — Version 32
 
 1. Extract the ZIP. Open index.html in your browser. No internet, server, installation or external libraries are needed.
 2. Type a header and notes on the ruled paper. Select text and use the toolbox to format it. The notebook header is the title; there is no heading-style selector. Tab indents selected text or inserts a tab at the caret; with no selection in a table, Tab navigates cells.
@@ -85,3 +85,5 @@ Version 31 — text formatting persistence
 - Browser preview regression tests cover actual toolbar commands, per-cell and selected text styles, page switching, simulated storage restoration, table-wide sizing, and Markdown round-trip. Direct file URL navigation was blocked by the test environment.
 - Click the header and use the existing Bold, Italic and Strike buttons to style the whole title; Clear formatting restores its defaults. The title remains centered. Header style and size survive page changes, saved storage and Markdown export/import. The header is a plain single-line input, so partial title formatting is not supported.
 - Additional browser-preview tests used the actual formatting buttons and the Markdown download/upload controls to verify header styling and size. Storage restoration was simulated. External Markdown viewers may ignore embedded HTML or CSS.
+
+Version 32: Font family under Text style supports the centered header, highlighted text, all regular notes, a current cell, the current table, or the entire page. Table Design also has a table-wide font selector. Changes retain size, emphasis and alignment. Fonts are local system fonts with fallbacks; no font files or external downloads are required. Fonts are stored in saved pages and Markdown HTML exports; other Markdown readers may ignore font styles.
