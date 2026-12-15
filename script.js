@@ -416,8 +416,9 @@ function changed() {
 function inNotes(range) { return range && notes.contains(range.startContainer) && notes.contains(range.endContainer); }
 function capture() { const sel = window.getSelection(); if (sel.rangeCount && inNotes(sel.getRangeAt(0))) savedRange = sel.getRangeAt(0).cloneRange(); }
 function restoreSelection() {
-  notes.focus({preventScroll:true}); const sel = window.getSelection(); const r = inNotes(savedRange) ? savedRange : document.createRange();
-  if (!inNotes(savedRange)) { r.selectNodeContents(notes); r.collapse(false); }
+  const remembered = inNotes(savedRange) ? savedRange.cloneRange() : null;
+  notes.focus({preventScroll:true}); const sel = window.getSelection(); const r = remembered || document.createRange();
+  if (!remembered) { r.selectNodeContents(notes); r.collapse(false); }
   sel.removeAllRanges(); sel.addRange(r);
 }
 const textAlignCommands = {justifyLeft:'left', justifyCenter:'center', justifyRight:'right'};
@@ -860,6 +861,7 @@ $('clear').addEventListener('click', () => {
 // Notepad-style table picker and contextual table editing.
 const tableMenu = $('tableMenu'), tableButton = $('table'), tableGrid = $('tableGrid');
 let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null;
+let tableInsertionRange = null, gridGesture = null, lastGridTouch = null;
 function cellAt(node) {
   const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
   return cell && notes.contains(cell) ? cell : null;
@@ -915,24 +917,75 @@ function updateTableMenu() {
   $('tableHint').textContent = inside ? 'Choose an edit for the current table cell.' : 'Click a cell in an existing table to edit it.';
   if (!inside) { setExpanded($('editTable'),$('tableEditOptions'),false); resetCategories(); }
 }
-function closeTableMenu() { tableMenu.hidden = true; tableButton.setAttribute('aria-expanded','false'); }
+function closeTableMenu() { tableMenu.hidden = true; tableButton.setAttribute('aria-expanded','false'); gridGesture = null; tableInsertionRange = null; }
 function previewGrid(rows,cols) {
   for (const b of tableGrid.children) b.classList.toggle('grid-preview',Number(b.dataset.row)<=rows && Number(b.dataset.col)<=cols);
   $('tableSize').textContent = rows && cols ? `${cols} × ${rows} — ${cols} column${cols===1?'':'s'}, ${rows} row${rows===1?'':'s'}` : 'Choose rows and columns';
 }
+// Keep the editor caret separate from the menu's temporary touch focus.
+function chooseGridSize(button) {
+  if (!button || button.disabled || tableMenu.hidden) return;
+  const range = tableInsertionRange;
+  const rows = Number(button.dataset.row), cols = Number(button.dataset.col);
+  closeTableMenu();
+  savedRange = inNotes(range) ? range.cloneRange() : null;
+  activeCell = null;
+  insertTable(rows, cols);
+}
+function gridButtonAt(x,y) {
+  const button = document.elementFromPoint(x,y)?.closest('#tableGrid button');
+  return button && !button.disabled ? button : null;
+}
 for (let row=1;row<=5;row++) for (let col=1;col<=5;col++) {
   const b=document.createElement('button'); b.type='button'; b.dataset.row=row; b.dataset.col=col;
   b.setAttribute('aria-label',`Insert ${col} columns, ${row} rows`);
-  b.addEventListener('pointerenter',()=>{if(!b.disabled)previewGrid(row,col);});
-  b.addEventListener('focus',()=>{if(!b.disabled)previewGrid(row,col);});
-  b.addEventListener('click',()=>{closeTableMenu();insertTable(row,col);});
+  b.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&!b.disabled&&!gridGesture)previewGrid(row,col);});
+  b.addEventListener('focus',()=>{if(!b.disabled&&!gridGesture)previewGrid(row,col);});
+  b.addEventListener('click',()=>chooseGridSize(b));
   tableGrid.append(b);
 }
-tableGrid.addEventListener('pointerleave',()=>previewGrid(0,0));
-tableMenu.addEventListener('pointerdown', e => { if(e.target.closest('button')) e.preventDefault(); });
+// Touch/pen do not depend on hover or a synthesized mouse click. Capture the
+// pointer and insert once on release; moving outside or cancellation aborts.
+tableGrid.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'||!e.isPrimary||tableMenu.hidden)return;
+  const b=e.target.closest('button');if(!b||b.disabled)return;
+  e.preventDefault();
+  gridGesture={id:e.pointerId,button:b};
+  previewGrid(Number(b.dataset.row),Number(b.dataset.col));
+  try{tableGrid.setPointerCapture(e.pointerId);}catch{}
+});
+tableGrid.addEventListener('pointermove',e=>{
+  if(gridGesture?.id!==e.pointerId)return;
+  const b=gridButtonAt(e.clientX,e.clientY);gridGesture.button=b;
+  previewGrid(b?Number(b.dataset.row):0,b?Number(b.dataset.col):0);
+});
+tableGrid.addEventListener('pointerup',e=>{
+  if(gridGesture?.id!==e.pointerId)return;
+  e.preventDefault();
+  const b=gridButtonAt(e.clientX,e.clientY);gridGesture=null;
+  if(b){lastGridTouch={x:e.clientX,y:e.clientY,time:performance.now()};chooseGridSize(b);}else previewGrid(0,0);
+});
+// A browser may dispatch a compatibility click after pointerup, even though
+// the picker has closed. Do not let it activate a control behind the grid.
+document.addEventListener('click',e=>{
+  if(!lastGridTouch)return;
+  const t=lastGridTouch;
+  if(performance.now()-t.time>650){lastGridTouch=null;return;}
+  if((e.detail>0||e.pointerType==='touch'||e.pointerType==='pen')&&Math.hypot(e.clientX-t.x,e.clientY-t.y)<30){lastGridTouch=null;e.preventDefault();e.stopImmediatePropagation();}
+},true);
+// A fresh physical press is a new interaction, not a compatibility click.
+document.addEventListener('pointerdown',()=>{lastGridTouch=null;},true);
+function cancelGridGesture(e){if(gridGesture?.id===e.pointerId){gridGesture=null;previewGrid(0,0);}}
+tableGrid.addEventListener('pointercancel',cancelGridGesture);
+tableGrid.addEventListener('lostpointercapture',cancelGridGesture);
+tableGrid.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'&&!gridGesture)previewGrid(0,0);});
+// Preserve selection for mouse clicks without canceling native touch menu taps.
+tableMenu.addEventListener('pointerdown', e => { if(e.pointerType==='mouse'&&e.target.closest('button')) e.preventDefault(); });
 tableButton.addEventListener('click',()=>{
   if(!tableMenu.hidden){closeTableMenu();return;}
-  capture(); activeCell=currentCell(); previewGrid(0,0); resetCategories();
+  capture(); activeCell=currentCell();
+  tableInsertionRange=inNotes(savedRange)?savedRange.cloneRange():null;
+  previewGrid(0,0); resetCategories();
   updateTableMenu(); setExpanded($('editTable'),$('tableEditOptions'),!!activeCell);
   tableMenu.hidden=false;tableButton.setAttribute('aria-expanded','true');positionTableMenu();
 });

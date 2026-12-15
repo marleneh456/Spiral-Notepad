@@ -90,3 +90,6 @@ Version 32: Font family under Text style supports the centered header, highlight
 
 Version 33 — Text color
 Highlight text on the paper or within table cells, then choose Text color in Notebook tools. Pick a preset or custom color and Apply color. Only the highlighted text changes. Click the header first to color the entire title. Text color is saved separately from table shading, and preserved in Markdown exports and imports. Some external Markdown viewers may ignore HTML colors.
+
+Version 35 — Touchscreen table grid
+Tap a square to insert its row/column size, or slide a finger across the grid and release on the desired square. The preview updates while dragging. Release outside the grid or cancel the gesture to leave the page unchanged. Mouse hover/click and keyboard activation remain supported. The original editor selection is preserved when opening the table picker. Existing table editing and custom-size insertion remain available.
