@@ -2002,3 +2002,47 @@ highlightDialog.addEventListener('close',()=>{highlightContext=null;});
 if(isDeleted()){openRemainingSubject();}else{
 restore(); changed(); configureSubjects(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);
 }
+
+// Sync all notepad subjects, including deletion markers. No other site storage is read.
+window.syncAdapter={
+ id:'spiral-notepad',
+ snapshot(){
+   if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');
+   const entries={};
+   for(let i=0;i<localStorage.length;i++){
+     const k=localStorage.key(i);if(k!==mainStorageKey&&!k.startsWith(subjectPrefix)&&!k.startsWith(deletedPrefix))continue;
+     if(k.startsWith(deletedPrefix)){entries[k]='1';continue;}
+     const data=JSON.parse(localStorage.getItem(k));delete data.updatedAt;entries[k]=data;
+   }
+   return {entries};
+ },
+ validate(data){
+   if(!data||!data.entries||typeof data.entries!=='object'||Array.isArray(data.entries))throw Error('Invalid notepad snapshot.');
+   for(const [k,v] of Object.entries(data.entries)){
+     const id=k.startsWith(subjectPrefix)?k.slice(subjectPrefix.length):k.startsWith(deletedPrefix)?k.slice(deletedPrefix.length):'';
+     if(k!==mainStorageKey&&!/^[a-zA-Z0-9-]{1,80}$/.test(id))throw Error('Invalid notepad key.');
+     if(k.startsWith(deletedPrefix)){if(v!=='1')throw Error('Invalid deletion marker.');continue;}
+     if(!v||typeof v!=='object'||!Array.isArray(v.pages)||typeof v.subjectName!=='string')throw Error('Invalid notepad data.');
+     for(const p of v.pages){if(!p||typeof p.id!=='string'||!Array.isArray(p.sheets)||!p.sheets.length||p.sheets.some(s=>!s||typeof s.heading!=='string'||typeof s.html!=='string'))throw Error('Invalid notebook page.');}
+   }
+ },
+ empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
+ interacting(){return [...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog')||document.activeElement===heading||notes.contains(document.activeElement);},
+ apply(data,expected,canonical){
+   this.validate(data);if(canonical(this.snapshot())!==expected)throw Error('Local notebook changed during sync.');
+   const before=new Map(),next=new Map();for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k===mainStorageKey||k.startsWith(subjectPrefix)||k.startsWith(deletedPrefix))before.set(k,localStorage.getItem(k));}
+   for(const [k,v] of Object.entries(data.entries)){
+     const old=before.get(k);let same=false;try{if(k.startsWith(deletedPrefix))same=old==='1';else if(old){const o=JSON.parse(old);delete o.updatedAt;same=canonical(o)===canonical(v);}}catch{}
+     next.set(k,same?old:k.startsWith(deletedPrefix)?'1':JSON.stringify({...v,updatedAt:new Date().toISOString()}));
+   }
+   // Remove only our namespace; restore the exact previous values if quota is exceeded.
+   try{for(const k of before.keys())if(!next.has(k))localStorage.removeItem(k);for(const [k,v] of next)if(before.get(k)!==v)localStorage.setItem(k,v);}
+   catch(e){for(const k of next.keys())localStorage.removeItem(k);for(const [k,v] of before)localStorage.setItem(k,v);throw Error('Not enough browser storage to receive these notes. Local data restored.');}
+   if(isDeleted()||(!next.has(storageKey)&&before.has(storageKey))){externalChange=true;deletedHere=true;markDeletedElsewhere();refreshSubjectList();status.textContent='Synced: this notepad no longer exists. Open another saved notepad.';return;}
+   if(next.has(storageKey)&&next.get(storageKey)!==before.get(storageKey)){
+     pages=[];activeTabId='';tabSerial=0;lastStoredRaw=null;lastPayload='';externalChange=false;unsavedSubject=false;deletedHere=false;
+     restore();changed();
+   }
+   refreshSubjectList();
+ }
+};

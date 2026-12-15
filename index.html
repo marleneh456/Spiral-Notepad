@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css"><script src="markdown-parser.js" defer></script><script src="script.js" defer></script>
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css"><script src="markdown-parser.js" defer></script><script src="script.js?v=sync1" defer></script><script src="device-sync.js?v=1" defer></script><link rel="stylesheet" href="device-sync.css?v=1">
 </head>
 <body>
 <main class="workspace">
@@ -28,6 +28,7 @@
     </div>
     <aside class="toolbox" aria-label="Notebook tools">
       <h2>Notebook tools</h2>
+      <section class="tool-section"><h3>Synchronization</h3><button class="wide ds-open" type="button">Device Sync</button></section>
       <section class="tool-section subject-tools" aria-label="Separate notepads"><h3>Notepads</h3>
         <label for="subjectName">Current subject</label><input id="subjectName" maxlength="100" autocomplete="off" aria-label="Current notepad subject">
         <button class="wide" id="newNotepad" type="button"><span class="tool-icon">＋</span> Add new notepad</button>
