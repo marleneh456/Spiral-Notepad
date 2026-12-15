@@ -83,3 +83,5 @@ Version 31 — text formatting persistence
 - Retains editable formatting separately from visual Markdown export CSS, preventing inherited or theme styles from becoming fixed overrides when imported again.
 - Existing notes with intact formatting remain compatible. Previously discarded formatting cannot be recovered automatically.
 - Browser preview regression tests cover actual toolbar commands, per-cell and selected text styles, page switching, simulated storage restoration, table-wide sizing, and Markdown round-trip. Direct file URL navigation was blocked by the test environment.
+- Click the header and use the existing Bold, Italic and Strike buttons to style the whole title; Clear formatting restores its defaults. The title remains centered. Header style and size survive page changes, saved storage and Markdown export/import. The header is a plain single-line input, so partial title formatting is not supported.
+- Additional browser-preview tests used the actual formatting buttons and the Markdown download/upload controls to verify header styling and size. Storage restoration was simulated. External Markdown viewers may ignore embedded HTML or CSS.

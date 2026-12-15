@@ -188,6 +188,27 @@ function readTextStyle(el, exported=false) {
   return style;
 }
 function applyTextStyle(el,style){for(const [key,value] of Object.entries(style))el.style.setProperty(key,value);}
+// The header is a single-line input: apply formatting to the whole title.
+// Keep only validated explicit formatting; its centered alignment stays fixed.
+const headerStyleProps=['font-weight','font-style','text-decoration-line'];
+function safeHeaderStyle(value){
+  const el=document.createElement('span');
+  for(const key of headerStyleProps)if(typeof value?.[key]==='string')el.style.setProperty(key,value[key]);
+  return readTextStyle(el);
+}
+function restoreHeaderStyle(value){
+  for(const key of headerStyleProps)heading.style.removeProperty(key);
+  applyTextStyle(heading,safeHeaderStyle(value));
+}
+function headerCommand(name){
+  const computed=getComputedStyle(heading);
+  if(name==='bold')heading.style.fontWeight=Number(computed.fontWeight)>=600?'400':'700';
+  else if(name==='italic')heading.style.fontStyle=computed.fontStyle==='normal'?'italic':'normal';
+  else if(name==='strikeThrough')heading.style.textDecorationLine=computed.textDecorationLine.includes('line-through')?'none':'line-through';
+  else if(name==='removeFormat'){restoreHeaderStyle({});clearFontSize(heading);}
+  else return false;
+  save();updateTools();return true;
+}
 function cleanHTML(html, exported=false) {
   const template = document.createElement('template'); template.innerHTML = html;
   const allowed = new Set('DIV P BR B STRONG I EM S STRIKE DEL U SPAN FONT H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE A TABLE THEAD TBODY TFOOT TR TH TD IMG'.split(' '));
@@ -268,6 +289,8 @@ function refreshTabs() {
 function snapshotPage() {
   const sheet=activeSheet(); if(!sheet)return;
   sheet.heading=heading.value; sheet.html=cleanHTML(notes.innerHTML);
+  const headerFormat=safeHeaderStyle(readTextStyle(heading));
+  if(Object.keys(headerFormat).length)sheet.headerStyle=headerFormat;else delete sheet.headerStyle;
   const hs=checkedFontSize(heading.dataset.fontSize,true), ns=checkedFontSize(notes.dataset.fontSize);
   if(hs!==null)sheet.headerSize=hs;else delete sheet.headerSize;
   if(ns!==null)sheet.noteSize=ns;else delete sheet.noteSize;
@@ -277,7 +300,7 @@ function loadPage(page) {
   selectImage(null);
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
-  activeTabId=page.id; const sheet=activeSheet(); heading.value=sheet.heading; notes.innerHTML=cleanHTML(sheet.html);
+  activeTabId=page.id; const sheet=activeSheet(); heading.value=sheet.heading; restoreHeaderStyle(sheet.headerStyle); notes.innerHTML=cleanHTML(sheet.html);
   for(const [el,value,isHeader] of [[heading,sheet.headerSize,true],[notes,sheet.noteSize,false]]){
     clearFontSize(el);const size=checkedFontSize(value,isHeader);if(size!==null)setFontSize(el,size);
   }
@@ -299,7 +322,7 @@ function restore() {
     for(const p of data.pages) {
       if(!p||typeof p.id!=='string'||!/^page-\d+$/.test(p.id)||seen.has(p.id))continue;
       seen.add(p.id); tabSerial=Math.max(tabSerial,Number(p.id.slice(5)));
-      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?cleanHTML(x.html):'',...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{})}));
+      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?cleanHTML(x.html):'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{})}));
       if(!sheets.length)sheets.push({heading:'',html:''});
       pages.push({id:p.id,label:typeof p.label==='string'&&p.label.trim()?p.label:'Header',color:validColor(p.color)?p.color:tabPalette[0],sheets,sheetIndex:Number.isInteger(p.sheetIndex)?Math.max(0,Math.min(sheets.length-1,p.sheetIndex)):0});
     }
@@ -434,6 +457,12 @@ function alignSelectedText(range, alignment) {
   sel.removeAllRanges(); sel.addRange(result); capture(); changed();
 }
 function updateTools() {
+  if(document.activeElement===heading){
+    const st=getComputedStyle(heading);
+    const state={bold:Number(st.fontWeight)>=600,italic:st.fontStyle!=='normal',strikeThrough:st.textDecorationLine.includes('line-through'),justifyCenter:true,justifyLeft:false,justifyRight:false};
+    for(const b of document.querySelectorAll('[data-command]'))if(b.dataset.command in state)b.setAttribute('aria-pressed',String(state[b.dataset.command]));
+    return;
+  }
   const sel = window.getSelection(); if (!sel.rangeCount || !inNotes(sel.getRangeAt(0))) return;
   const range = sel.getRangeAt(0);
   const runs = range.collapsed ? [] : selectedTextRuns(range);
@@ -445,6 +474,7 @@ function updateTools() {
   }
 }
 function command(name, value = null) {
+  if(document.activeElement===heading && headerCommand(name))return;
   if (name === 'indent' || name === 'outdent') { restoreSelection(); changeTextIndent(name === 'outdent'); return; }
   restoreSelection();
   if (textAlignCommands[name]) {
@@ -460,9 +490,11 @@ notes.addEventListener('input', changed);
 notes.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
 heading.addEventListener('input', save);
+heading.addEventListener('focus',updateTools);
+heading.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.altKey&&['b','i'].includes(e.key.toLowerCase())){e.preventDefault();headerCommand(e.key.toLowerCase()==='b'?'bold':'italic');}});
 for (const b of document.querySelectorAll('.toolbox button:not(#download):not(#clear):not(#uploadMarkdown)')) b.addEventListener('pointerdown', e => { capture(); e.preventDefault(); });
 for (const b of document.querySelectorAll('[data-command]')) b.addEventListener('click', () => command(b.dataset.command));
-$('removeFormat').addEventListener('click', () => { command('removeFormat'); command('formatBlock','p'); });
+$('removeFormat').addEventListener('click', () => { if(document.activeElement===heading){headerCommand('removeFormat');return;} command('removeFormat'); command('formatBlock','p'); });
 function openDialog(type) {
   hideLinkPreview();
   capture(); dialogType = type; $('dialogTitle').textContent = type === 'link' ? 'Insert link' : 'Insert table';
@@ -638,7 +670,7 @@ function parseMarkdownPage(source, filename) {
         missingImages++;
       }
     }
-    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML,exportedNotes.dataset.spiralTextFormat==='31'),missingImages,headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize)};
+    return {heading:exportedTitle.textContent,html:cleanHTML(exportedNotes.innerHTML,exportedNotes.dataset.spiralTextFormat==='31'),missingImages,headerStyle:safeHeaderStyle(readTextStyle(exportedTitle,exportedNotes.dataset.spiralTextFormat==='31')),headerSize:checkedFontSize(exportedTitle.dataset.fontSize,true),noteSize:checkedFontSize(exportedNotes.dataset.fontSize)};
   }
   // Ignore unsafe active content, including embedded documents and SVG.
   for (const el of fragment.querySelectorAll('script,style,iframe,object,embed,svg,math,template,link,meta,base,form,video,audio,source')) el.remove();
@@ -696,7 +728,7 @@ markdownFile.addEventListener('change',async()=>{
     if(activePage()!==tab||activeSheet()!==sheet){message.textContent='The active page changed. Please upload the file again.';return;}
     snapshotPage();
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table'));
-    const target={heading:imported.heading,html:imported.html,headerSize:imported.headerSize,noteSize:imported.noteSize};
+    const target={heading:imported.heading,html:imported.html,headerSize:imported.headerSize,headerStyle:imported.headerStyle,noteSize:imported.noteSize};
     if(occupied){tab.sheets.push(target);tab.sheetIndex=tab.sheets.length-1;}
     else tab.sheets[tab.sheetIndex]=target;
     loadPage(tab);
@@ -771,7 +803,8 @@ function exportMarkdownPage() {
   body.style.printColorAdjust='exact';
   const title=document.createElement('h1');title.dataset.spiralNotepadHeader='18';if(checkedFontSize(heading.dataset.fontSize,true)!==null)title.dataset.fontSize=heading.dataset.fontSize;title.setAttribute('align','center');title.textContent=heading.value;
   title.style.cssText=shared;
-  copyProperties(title,headerStyle,['font-family','font-size','font-weight','font-style','line-height','color']);
+  title.dataset.spiralTextStyle=JSON.stringify(safeHeaderStyle(readTextStyle(heading)));
+  copyProperties(title,headerStyle,['font-family','font-size','font-weight','font-style','text-decoration-line','line-height','color']);
   title.style.textAlign='center';title.style.whiteSpace='pre-wrap';title.style.overflowWrap='anywhere';
   title.style.display='flex';title.style.justifyContent='center';title.style.alignItems='center';
   title.style.minHeight=headerBox.height;title.style.padding=headerBox.padding;title.style.borderBottom=headerBox.borderBottom;title.style.printColorAdjust='exact';
