@@ -87,3 +87,6 @@ Version 31 — text formatting persistence
 - Additional browser-preview tests used the actual formatting buttons and the Markdown download/upload controls to verify header styling and size. Storage restoration was simulated. External Markdown viewers may ignore embedded HTML or CSS.
 
 Version 32: Font family under Text style supports the centered header, highlighted text, all regular notes, a current cell, the current table, or the entire page. Table Design also has a table-wide font selector. Changes retain size, emphasis and alignment. Fonts are local system fonts with fallbacks; no font files or external downloads are required. Fonts are stored in saved pages and Markdown HTML exports; other Markdown readers may ignore font styles.
+
+Version 33 — Text color
+Highlight text on the paper or within table cells, then choose Text color in Notebook tools. Pick a preset or custom color and Apply color. Only the highlighted text changes. Click the header first to color the entire title. Text color is saved separately from table shading, and preserved in Markdown exports and imports. Some external Markdown viewers may ignore HTML colors.

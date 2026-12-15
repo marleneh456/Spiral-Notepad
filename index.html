@@ -44,6 +44,7 @@
         </div>
         <button class="wide" type="button" id="textSize"><span class="tool-icon">A↕</span> Text size</button>
         <button class="wide" type="button" id="fontFamily"><span class="tool-icon">Aa</span> Font family</button>
+        <button class="wide" type="button" id="textColor"><span class="tool-icon text-color-icon">A</span> Text color</button>
         <button class="wide" type="button" id="removeFormat"><span class="tool-icon">Aᵡ</span> Clear formatting</button>
       </section>
       <section class="tool-section"><h3>Text alignment</h3>
@@ -247,6 +248,18 @@
       <p class="design-hint">Uses fonts installed on this device. If a font is unavailable, a similar fallback is used. No internet is required.</p>
     </div>
     <div class="dialog-actions"><button type="button" id="cancelFontFamily">Cancel</button><button class="primary" type="submit">Apply font</button></div>
+  </form>
+</dialog>
+<dialog id="textColorDialog" aria-labelledby="textColorTitle">
+  <form id="textColorForm">
+    <h2 id="textColorTitle">Text color</h2>
+    <div class="size-fields">
+      <p id="textColorHelp" class="design-hint" role="status"></p>
+      <div class="color-palette" id="textColorPalette" aria-label="Text color presets"></div>
+      <label class="custom-color-label">Custom color<input type="color" id="customTextColor" value="#243449"></label>
+      <div class="size-preview" id="textColorPreview">Sample text</div>
+    </div>
+    <div class="dialog-actions"><button type="button" id="cancelTextColor">Cancel</button><button class="primary" type="submit" id="applyTextColor">Apply color</button></div>
   </form>
 </dialog>
 </body></html>

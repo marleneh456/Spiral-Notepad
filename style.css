@@ -338,3 +338,9 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #notes table { font-family: "Segoe UI", Arial, sans-serif; }
 #fontFamilyPreview { font-size: 22px; line-height: 1.5; }
 #fontFamilyValue { font-size: 16px; }
+
+/* Text color controls */
+.text-color-icon { text-decoration: underline 3px #b83b45; text-underline-offset: 3px; }
+#customTextColor { width: 75px; height:44px; padding:4px; cursor:pointer; }
+#textColorPreview { font-size:20px; line-height:1.5; white-space:pre-wrap; }
+#textColorPalette { margin-bottom:0; }
