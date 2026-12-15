@@ -73,3 +73,6 @@ At the top of Notebook tools, type a Current subject name to rename the current 
 
 Version 29 — Delete entire notepad
 In Notebook tools > Notepads, click Delete notepad to permanently delete the current subject. The confirmation shows its name and the number of dividers and pages in the current window. Cancel leaves the subject untouched. Confirm removes its saved content and opens another saved subject, or a new blank notepad if none remain. To delete another subject, open it first. Other subjects are unaffected. Old windows and bookmarks cannot recreate a deleted subject automatically; another open copy may still let you download notes from memory, but cannot save them back. Deletion requires working browser storage. Export important pages before deleting or changing the app folder.
+
+Version 30 — Text size
+Use Text size in the toolbox to change the notebook header (12–64 px), selected text, all regular notes on the current page, one table cell, or all cells in the current table (10–26 px). Table Design also has a staged Table text size option. Sizes are saved and exported with Markdown HTML. Text sizes are bounded to fit existing paper lines.
