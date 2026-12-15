@@ -358,3 +358,40 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #highlightPreview span { display:inline; }
 .highlight-actions { flex-wrap:wrap; }
 #heading { background-color:transparent !important; background-image:linear-gradient(var(--header-highlight,transparent),var(--header-highlight,transparent)); background-repeat:no-repeat; background-position:center; background-size:var(--header-highlight-width,0px) var(--header-highlight-height,0px); }
+
+/* Phone table readability: keep the saved typography and let the table
+   become wider than the screen instead of splitting words into fragments.
+   Only the notes area scrolls sideways; the cover, header, tabs, and tools
+   retain their existing layout. Desktop and printed layouts are unchanged. */
+@media screen and (max-width: 760px), screen and (max-width: 1000px) and (pointer: coarse) {
+  #notes {
+    --default-table-size: 18px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  #notes:has(table) {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  #notes table {
+    table-layout: auto;
+    width: 100%;
+    min-width: min-content;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+  #notes table td, #notes table th {
+    min-width: 6em;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+  #notes table td *, #notes table th * {
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+}
