@@ -56,3 +56,6 @@ New rows inherit the corresponding cells’ custom shading, alignment and local 
 Version 23: After tables, the editor automatically adds only the spacing needed to return subsequent text to the ruled-paper grid. Recalculates after row/column edits, typing, border changes, page loading and resizing. Table formatting is unchanged. Markdown export includes the calculated spacing; reimport recalculates for the current notebook width. External viewers may override CSS.
 
 Version 24: The editable notebook header is blank until you type a title. The header area, tab labels, saved titles and Markdown export remain unchanged.
+
+Version 25 — Bulk table rows and columns
+Click a cell, then Insert table → Edit table → Insert or Delete. Choose the row or column action, enter a quantity, and confirm. Insert up to 100 rows or 50 columns per operation (repeat if needed); all new cells are blank and inherit adjacent shading, borders and alignment. Delete a chosen number starting with the selected row or column, in either direction. The dialog shows the exact range and warns if the entire table will be removed; it rejects quantities beyond the available rows or columns. Cancel leaves the table unchanged. Selection commands and the existing Delete table command are unchanged. Structural edits may not be undoable; keep a Markdown backup.

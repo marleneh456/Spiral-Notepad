@@ -293,3 +293,11 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 .border-replace input {width:17px;height:17px;min-height:17px;accent-color:#527d9c;}
 .design-preview {max-height:290px;}
 @media(max-width:420px){.border-gallery{grid-template-columns:repeat(3,minmax(0,1fr));}.border-controls{grid-template-columns:1fr 1fr;}}
+
+/* Bulk table editing uses the existing notebook dialog/button palette. */
+#tableQuantityDialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
+#tableQuantityDialog .quantity-field { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; font-weight: 600; }
+#tableQuantityDialog .quantity-field[hidden] { display: none; }
+#tableQuantityDialog .quantity-hint { font-size: 13px; line-height: 1.5; color: #617282; margin: 8px 0; }
+#tableQuantitySummary[data-danger="true"] { color: #a34040; font-weight: 600; }
+#tableQuantityDialog button:disabled { opacity: .45; cursor: default; }

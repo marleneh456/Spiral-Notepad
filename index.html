@@ -104,6 +104,20 @@
   </div>
   <p id="tableHint" class="table-hint">Click a cell in an existing table to edit it.</p>
 </section>
+<dialog id="tableQuantityDialog" aria-labelledby="tableQuantityTitle">
+  <form id="tableQuantityForm">
+    <h2 id="tableQuantityTitle">Insert rows</h2>
+    <p id="tableQuantityContext" class="quantity-hint"></p>
+    <label id="tableQuantityDirectionLabel" class="quantity-field" hidden>Direction
+      <select id="tableQuantityDirection"><option value="forward">From selected row downward</option><option value="backward">From selected row upward</option></select>
+    </label>
+    <label class="quantity-field" for="tableQuantity"><span id="tableQuantityLabel">Number of rows</span>
+      <input id="tableQuantity" type="number" inputmode="numeric" min="1" step="1" required value="1">
+    </label>
+    <p id="tableQuantitySummary" class="quantity-hint" aria-live="polite"></p>
+    <div class="dialog-actions"><button type="button" id="cancelTableQuantity">Cancel</button><button class="primary" type="submit" id="applyTableQuantity">Insert</button></div>
+  </form>
+</dialog>
 <dialog id="tableDesignDialog" aria-labelledby="tableDesignTitle">
   <form id="tableDesignForm">
     <div class="design-heading"><h2 id="tableDesignTitle">Table design</h2><button type="button" id="closeDesign" aria-label="Close table design">×</button></div>

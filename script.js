@@ -704,8 +704,75 @@ function removeWholeTable(table) {
   notes.focus({preventScroll:true});const range=document.createRange();range.selectNodeContents(paragraph);range.collapse(true);
   const s=window.getSelection();s.removeAllRanges();s.addRange(range);savedRange=range.cloneRange();activeCell=null;
 }
-function tableAction(action) {
-  const cell=currentCell();if(!cell){closeTableMenu();return;}
+// A quantity operation keeps the original cell reference while the modal
+// has focus. No table mutations happen until the user confirms the count.
+const quantityDialog=$('tableQuantityDialog'), quantityInput=$('tableQuantity');
+let quantityTarget=null;
+const quantityActions=new Set(['column-left','column-right','row-above','row-below','delete-row','delete-column']);
+function tableDimensions(table) {
+  return {rows:table.rows.length,cols:Math.max(0,...Array.from(table.rows,r=>r.cells.length))};
+}
+function quantityBounds(action,cell,direction='forward') {
+  const dims=tableDimensions(cell.closest('table'));
+  const isRow=action.includes('row'), deleting=action.startsWith('delete-');
+  const index=isRow?cell.parentElement.rowIndex:cell.cellIndex;
+  const total=isRow?dims.rows:dims.cols;
+  return {dims,isRow,deleting,index,total,max:deleting?(direction==='backward'?index+1:total-index):(isRow?100:50)};
+}
+function refreshQuantity() {
+  if(!quantityTarget)return;
+  const {action,cell}=quantityTarget;
+  if(!notes.contains(cell))return;
+  const direction=$('tableQuantityDirection').value;
+  const {dims,isRow,deleting,index,total,max}=quantityBounds(action,cell,direction);
+  quantityInput.max=String(max);
+  const n=quantityInput.valueAsNumber, valid=Number.isInteger(n)&&n>=1&&n<=max;
+  const unit=isRow?'row':'column', units=unit+(n===1?'':'s');
+  $('tableQuantityContext').textContent=`Current table: ${dims.rows} rows × ${dims.cols} columns. Selected ${unit}: ${index+1}.`;
+  let message=`Enter a whole number from 1 to ${max}.`;
+  const removesAll=valid&&deleting&&n===total;
+  if(valid){
+    if(removesAll)message='This will delete the entire table and all its contents.';
+    else if(deleting){
+      const first=direction==='backward'?index-n+1:index, last=first+n-1;
+      message=`Delete ${units} ${first+1}${first===last?'':'–'+(last+1)}. Their contents will be removed. ${total-n} ${unit}${total-n===1?'':'s'} will remain.`;
+    }else{
+      const where=action.split('-')[1];
+      message=`Insert ${n} ${units} ${where==='left'||where==='right'?'to the '+where+' of':where} the selected ${unit}. The table will have ${total+n} ${unit}s.`;
+    }
+  }
+  const summary=$('tableQuantitySummary');summary.textContent=message;summary.dataset.danger=String(valid&&deleting);
+  const apply=$('applyTableQuantity');apply.disabled=!valid;apply.textContent=removesAll?'Delete table':(deleting?'Delete':'Insert')+(valid?' '+n+' '+units:'');
+}
+function openQuantity(action,cell) {
+  closeTableMenu();hideLinkPreview();
+  quantityTarget={action,cell};
+  const isRow=action.includes('row'), deleting=action.startsWith('delete-'), unit=isRow?'row':'column';
+  const direction=$('tableQuantityDirection');
+  direction.options[0].textContent=isRow?'Selected row and below':'Selected column and right';
+  direction.options[1].textContent=isRow?'Selected row and above':'Selected column and left';
+  direction.value='forward';$('tableQuantityDirectionLabel').hidden=!deleting;
+  $('tableQuantityTitle').textContent=deleting?'Delete '+unit+'s':'Insert '+unit+'s '+action.split('-')[1];
+  $('tableQuantityLabel').textContent='Number of '+unit+'s';quantityInput.value='1';refreshQuantity();
+  quantityDialog.showModal();quantityInput.focus();quantityInput.select();
+}
+function cancelQuantity(){
+  const cell=quantityTarget?.cell;quantityTarget=null;quantityDialog.close();if(cell)focusCell(cell);
+}
+$('cancelTableQuantity').addEventListener('click',cancelQuantity);
+quantityDialog.addEventListener('cancel',e=>{e.preventDefault();cancelQuantity();});
+quantityInput.addEventListener('input',refreshQuantity);
+$('tableQuantityDirection').addEventListener('change',refreshQuantity);
+$('tableQuantityForm').addEventListener('submit',e=>{
+  e.preventDefault();if(!quantityTarget)return;
+  const {action,cell}=quantityTarget, n=quantityInput.valueAsNumber, direction=$('tableQuantityDirection').value;
+  if(!notes.contains(cell)){cancelQuantity();return;}
+  const {max}=quantityBounds(action,cell,direction);
+  if(!Number.isInteger(n)||n<1||n>max){refreshQuantity();return;}
+  quantityTarget=null;quantityDialog.close();tableAction(action,n,cell,direction);
+});
+function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
+  if(!cell||!notes.contains(cell)){closeTableMenu();return;}
   const table=cell.closest('table'), row=cell.parentElement, ri=row.rowIndex, ci=cell.cellIndex;
   const rows=[...table.rows];clearTableSelection();closeTableMenu();
   if(action.startsWith('select-')) {
@@ -713,20 +780,39 @@ function tableAction(action) {
     selectedCells=selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
     focusCell(cell);for(const c of selectedCells)c.classList.add('table-selected');return;
   }
-  if(action==='delete-table'||(action==='delete-row'&&rows.length===1)||(action==='delete-column'&&row.cells.length===1)){
+  const {total,max}=quantityBounds(action,cell,direction);
+  if(!Number.isInteger(quantity)||quantity<1||quantity>max)return;
+  if(action==='delete-table'||(action.startsWith('delete-')&&quantity===total)){
     removeWholeTable(table);changed();return;
   }
   let newRow=ri,newCol=ci;
   switch(action){
-    case 'column-left':case 'column-right':newCol=ci+(action==='column-right'?1:0);for(const r of rows){const source=r.cells[ci]||r.cells[r.cells.length-1];blankCell(r,Math.min(newCol,r.cells.length),source);}break;
-    case 'row-above':case 'row-below':newRow=ri+(action==='row-below'?1:0);{const r=table.insertRow(newRow);for(const source of [...row.cells])blankCell(r,-1,source);}break;
-    case 'delete-row':table.deleteRow(ri);newRow=Math.min(ri,table.rows.length-1);break;
-    case 'delete-column':for(const r of rows)if(r.cells[ci])r.deleteCell(ci);newCol=Math.min(ci,table.rows[ri].cells.length-1);break;
+    case 'column-left':case 'column-right':
+      newCol=ci+(action==='column-right'?1:0);
+      for(const r of rows){const source=r.cells[ci]||r.cells[r.cells.length-1];const at=Math.min(newCol,r.cells.length);for(let i=0;i<quantity;i++)blankCell(r,at+i,source);}
+      break;
+    case 'row-above':case 'row-below':
+      newRow=ri+(action==='row-below'?1:0);
+      for(let i=0;i<quantity;i++){const r=table.insertRow(newRow+i);for(const source of [...row.cells])blankCell(r,-1,source);}
+      break;
+    case 'delete-row': {
+      const at=direction==='backward'?ri-quantity+1:ri;
+      for(let i=0;i<quantity;i++)table.deleteRow(at);
+      newRow=Math.min(at,table.rows.length-1);break;
+    }
+    case 'delete-column': {
+      const at=direction==='backward'?ci-quantity+1:ci;
+      for(const r of rows){for(let i=0;i<quantity&&r.cells[at];i++)r.deleteCell(at);if(!r.cells.length)blankCell(r,-1);}
+      newCol=at;break;
+    }
     default:return;
   }
-  normalizeHeaders(table);focusCell(table.rows[newRow].cells[newCol]);changed();
+  normalizeHeaders(table);const targetRow=table.rows[newRow];focusCell(targetRow.cells[Math.min(newCol,targetRow.cells.length-1)]);changed();
 }
-for(const b of tableMenu.querySelectorAll('[data-table-action]'))b.addEventListener('click',()=>tableAction(b.dataset.tableAction));
+for(const b of tableMenu.querySelectorAll('[data-table-action]'))b.addEventListener('click',()=>{
+  const action=b.dataset.tableAction,cell=currentCell();
+  if(quantityActions.has(action)&&cell)openQuantity(action,cell);else tableAction(action);
+});
 notes.addEventListener('copy',e=>{
   if(!selectedCells.length)return;
   const groups=new Map();for(const c of selectedCells){const r=c.parentElement;if(!groups.has(r))groups.set(r,[]);groups.get(r).push(c.innerText);}
