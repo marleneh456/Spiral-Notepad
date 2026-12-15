@@ -59,3 +59,6 @@ Version 24: The editable notebook header is blank until you type a title. The he
 
 Version 25 — Bulk table rows and columns
 Click a cell, then Insert table → Edit table → Insert or Delete. Choose the row or column action, enter a quantity, and confirm. Insert up to 100 rows or 50 columns per operation (repeat if needed); all new cells are blank and inherit adjacent shading, borders and alignment. Delete a chosen number starting with the selected row or column, in either direction. The dialog shows the exact range and warns if the entire table will be removed; it rejects quantities beyond the available rows or columns. Cancel leaves the table unchanged. Selection commands and the existing Delete table command are unchanged. Structural edits may not be undoable; keep a Markdown backup.
+
+V26 — precise cell shading
+Click a cell or select text in it, open Table design, then Cell shading > Current cell only. Selected cells only supports Shift+click rectangular ranges and Ctrl/Cmd+click individual cells. Directional options shade the starting cell and the rest of its row or column in that direction. Use the live preview to choose cells (in Selected cells mode, tap/click to toggle). Dashed outlines indicate the shading scope, not exported borders. Set shading, then Apply design.

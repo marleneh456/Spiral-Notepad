@@ -95,7 +95,7 @@
     </div>
     <button type="button" class="table-menu-item table-category" data-category="select" aria-expanded="false" aria-controls="table-select">Select <span>›</span></button>
     <div class="table-submenu" id="table-select" hidden>
-      <button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button>
+      <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button>
     </div>
     <button type="button" class="table-menu-item table-category" data-category="delete" aria-expanded="false" aria-controls="table-delete">Delete <span>›</span></button>
     <div class="table-submenu" id="table-delete" hidden>
@@ -137,8 +137,8 @@
     <label class="border-replace"><input id="borderReplace" type="checkbox" checked> Replace existing borders in this area</label>
     <p class="design-hint">Uncheck to change only the chosen edges and keep the others. No borders always removes every edge in the chosen area. Shared edges affect neighboring cells.</p>
     <div class="design-shade-actions"><button type="button" id="setBorders">Set borders</button><button type="button" id="resetBorders">Reset custom borders</button></div>
-    <h3>Cell shading</h3><div class="design-controls"><label>Apply to <select id="shadeTarget"><option value="cell">Current cell</option><option value="selection">Selected cells</option><option value="row">Current row</option><option value="column">Current column</option><option value="table">Entire table</option></select></label><label>Fill color <input id="shadeColor" type="color" value="#fff0b8"></label></div>
-    <div class="design-shade-actions"><button type="button" id="setShade">Set shading</button><button type="button" id="resetShade">Remove shading</button></div>
+    <h3>Cell shading</h3><div class="design-controls"><label>Apply to <select id="shadeTarget"><option value="cell">Current cell only</option><option value="selection">Selected cells only</option><option value="row-right">From cell to right</option><option value="row-left">From cell to left</option><option value="column-down">From cell downward</option><option value="column-up">From cell upward</option><option value="row">Entire current row</option><option value="column">Entire current column</option><option value="table">Entire table</option></select></label><label>Fill color <input id="shadeColor" type="color" value="#fff0b8"></label></div>
+    <p class="design-hint" id="shadeContext" aria-live="polite"></p><p class="design-hint">Click a cell or select its text for single-cell shading. Shift+click another cell for a rectangular range; Ctrl+click (Cmd+click on Mac) to pick individual cells. You can also pick cells in the live preview.</p><div class="design-shade-actions"><button type="button" id="setShade">Set shading</button><button type="button" id="resetShade">Remove shading</button></div>
     <h3>Live preview</h3><div id="designPreview" class="design-preview"></div><p id="designMessage" class="design-hint" role="status"></p>
     <div class="dialog-actions"><button type="button" id="cancelDesign">Cancel</button><button class="primary" type="submit">Apply design</button></div>
   </form>

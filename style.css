@@ -301,3 +301,8 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #tableQuantityDialog .quantity-hint { font-size: 13px; line-height: 1.5; color: #617282; margin: 8px 0; }
 #tableQuantitySummary[data-danger="true"] { color: #a34040; font-weight: 600; }
 #tableQuantityDialog button:disabled { opacity: .45; cursor: default; }
+
+/* Cell shading scope indicator (preview only, never exported). */
+#designPreview td { cursor: pointer; }
+#designPreview .shade-target-preview { outline: 2px dashed #1769ac; outline-offset: -3px; }
+#shadeContext { font-weight: 600; }

@@ -599,7 +599,7 @@ $('clear').addEventListener('click', () => {
 });
 // Notepad-style table picker and contextual table editing.
 const tableMenu = $('tableMenu'), tableButton = $('table'), tableGrid = $('tableGrid');
-let activeCell = null, selectedCells = [], selectedKind = '';
+let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null;
 function cellAt(node) {
   const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
   return cell && notes.contains(cell) ? cell : null;
@@ -610,7 +610,23 @@ function currentCell() {
 }
 function clearTableSelection() {
   for (const cell of selectedCells) cell.classList.remove('table-selected');
-  selectedCells = []; selectedKind = '';
+  selectedCells = []; selectedKind = ''; cellAnchor = null;
+}
+function rectangularCells(a,b) {
+  if(!a || !b || a.closest('table')!==b.closest('table'))return b?[b]:[];
+  const table=a.closest('table'), r0=Math.min(a.parentElement.rowIndex,b.parentElement.rowIndex), r1=Math.max(a.parentElement.rowIndex,b.parentElement.rowIndex), c0=Math.min(a.cellIndex,b.cellIndex),c1=Math.max(a.cellIndex,b.cellIndex);
+  return [...table.rows].slice(r0,r1+1).flatMap(r=>[...r.cells].slice(c0,c1+1));
+}
+function nativeCellSelection(cell) {
+  const sel=window.getSelection();
+  const r=sel.rangeCount&&inNotes(sel.getRangeAt(0))?sel.getRangeAt(0):savedRange;
+  if(!r||!inNotes(r))return [cell];
+  const a=cellAt(r.startContainer), b=cellAt(r.endContainer);
+  return a&&b&&a.closest('table')===cell.closest('table')&&b.closest('table')===cell.closest('table')?rectangularCells(a,b):[cell];
+}
+function markCells(cells,anchor,kind='cells') {
+  clearTableSelection();selectedCells=[...new Set(cells)];selectedKind=kind;cellAnchor=anchor;
+  for(const c of selectedCells)c.classList.add('table-selected');
 }
 function focusCell(cell) {
   if (!cell || !notes.contains(cell)) return;
@@ -669,7 +685,20 @@ for(const b of tableMenu.querySelectorAll('[data-category]')) b.addEventListener
 document.addEventListener('pointerdown', e=>{if(!tableMenu.contains(e.target)&&!tableButton.contains(e.target)) closeTableMenu();});
 document.addEventListener('keydown', e=>{if(e.key==='Escape'){closeTableMenu();clearTableSelection();}});
 window.addEventListener('resize',positionTableMenu);window.addEventListener('scroll',positionTableMenu,{passive:true});
-notes.addEventListener('pointerdown',e=>{clearTableSelection();activeCell=cellAt(e.target);});
+notes.addEventListener('pointerdown',e=>{
+  const cell=cellAt(e.target);
+  if(cell&&e.button===0&&(e.shiftKey||e.ctrlKey||e.metaKey)&&!e.target.closest('a')){
+    const anchor=cellAnchor||currentCell()||cell;
+    if(anchor.closest('table')===cell.closest('table')){
+      e.preventDefault();
+      let cells;
+      if(e.shiftKey)cells=rectangularCells(anchor,cell);
+      else {const previous=selectedCells.length?selectedCells.filter(c=>c.closest('table')===cell.closest('table')):[anchor];cells=previous.includes(cell)?previous.filter(c=>c!==cell):[...previous,cell];}
+      focusCell(cell);markCells(cells,anchor);return;
+    }
+  }
+  clearTableSelection();activeCell=cell;cellAnchor=cell;
+});
 heading.addEventListener('focus',()=>{clearTableSelection();activeCell=null;});
 document.addEventListener('selectionchange',()=>{
   const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))activeCell=cellAt(s.anchorNode);
@@ -777,8 +806,8 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
   const rows=[...table.rows];clearTableSelection();closeTableMenu();
   if(action.startsWith('select-')) {
     selectedKind=action.slice(7);
-    selectedCells=selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
-    focusCell(cell);for(const c of selectedCells)c.classList.add('table-selected');return;
+    selectedCells=selectedKind==='cell'?[cell]:selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
+    focusCell(cell);cellAnchor=cell;for(const c of selectedCells)c.classList.add('table-selected');return;
   }
   const {total,max}=quantityBounds(action,cell,direction);
   if(!Number.isInteger(quantity)||quantity<1||quantity>max)return;
@@ -1164,7 +1193,7 @@ function refreshDesign() {
       writeCellBorders(c,borderDraft.has(cell)?borderDraft.get(cell):readCellBorders(cell));
     }
   }
-  writeDesign(t,designDraft);paintTable(t);$('designPreview').replaceChildren(t);
+  writeDesign(t,designDraft);paintTable(t);$('designPreview').replaceChildren(t);updateShadeContext();
 }
 for(const preset of designPresets){
   const b=document.createElement('button');b.type='button';b.dataset.style=preset.id;b.setAttribute('aria-pressed','false');
@@ -1173,20 +1202,59 @@ for(const preset of designPresets){
 }
 function openTableDesign(){
   capture();const cell=currentCell();if(!cell){alert('Click inside a table first, then choose Table design.');return;}
-  hideLinkPreview();closeTableMenu();designCell=cell;designTarget=cell.closest('table');
-  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();
-  $('borderScope').value=designSelection.length?'selection':'table';$('borderScope').querySelector('[value=selection]').disabled=!designSelection.length;
+  hideLinkPreview();closeTableMenu();designCell=cell;designPreviewAnchor=cell;designTarget=cell.closest('table');
+  designSelection=selectedCells.filter(c=>c.closest('table')===designTarget);if(!designSelection.length)designSelection=nativeCellSelection(cell);designDraft=readDesign(designTarget);shadeDraft=new Map();borderDraft=new Map();
+  $('borderScope').value=selectedCells.length||designSelection.length>1?'selection':'table';$('borderScope').querySelector('[value=selection]').disabled=!designSelection.length;
   $('borderPattern').value=designDraft.borders;$('borderReplace').checked=true;loadBorderControls();
-  $('shadeTarget').value=designSelection.length?'selection':'cell';$('shadeTarget').querySelector('[value="selection"]').disabled=!designSelection.length;
-  $('shadeColor').value=validColor(cell.dataset.cellShade)?cell.dataset.cellShade:'#fff0b8';$('designMessage').textContent='';refreshDesign();designDialog.showModal();
+  $('shadeTarget').value=designSelection.length>1?'selection':'cell';$('shadeTarget').querySelector('[value="selection"]').disabled=false;
+  $('shadeColor').value=validColor(cell.dataset.cellShade)?cell.dataset.cellShade:'#fff0b8';$('designMessage').textContent='';refreshDesign();updateShadeContext();designDialog.showModal();
 }
 $('tableDesign').addEventListener('click',openTableDesign);
+let designPreviewAnchor=null;
+$('designPreview').addEventListener('click',e=>{
+  const p=e.target.closest('td,th');if(!p||!designTarget)return;
+  const c=designTarget.rows[p.parentElement.rowIndex]?.cells[p.cellIndex];if(!c)return;
+  const old=designPreviewAnchor||designCell;
+  if(e.shiftKey){designSelection=rectangularCells(old,c);$('shadeTarget').value='selection';}
+  else if(e.ctrlKey||e.metaKey||$('shadeTarget').value==='selection'){
+    designSelection=designSelection.includes(c)?designSelection.filter(x=>x!==c):[...designSelection,c];
+    if(!designSelection.length)designSelection=[c];$('shadeTarget').value='selection';designPreviewAnchor=c;
+  }else{designSelection=[c];designPreviewAnchor=c;}
+  designCell=c;updateShadeContext();
+});
+
 $('designColor').addEventListener('input',e=>{designDraft.color=e.target.value;loadBorderControls();refreshDesign();});
 $('designBorders').addEventListener('change',e=>{designDraft.borders=e.target.value;$('borderPattern').value=e.target.value;loadBorderControls();refreshDesign();});
 $('designFlags').addEventListener('change',()=>{designDraft.flags=[...$('designFlags').querySelectorAll('input:checked')].map(b=>b.dataset.designFlag);refreshDesign();});
+function shadeScopeCells(){
+  if(!designTarget||!designCell)return [];
+  const scope=$('shadeTarget').value,rows=[...designTarget.rows], ri=designCell.parentElement.rowIndex, ci=designCell.cellIndex;
+  const row=[...designCell.parentElement.cells];
+  const column=rs=>rs.map(r=>r.cells[ci]).filter(Boolean);
+  switch(scope){
+    case 'selection':return designSelection.length?designSelection:[designCell];
+    case 'row-right':return row.slice(ci);
+    case 'row-left':return row.slice(0,ci+1);
+    case 'column-down':return column(rows.slice(ri));
+    case 'column-up':return column(rows.slice(0,ri+1));
+    case 'row':return row;
+    case 'column':return column(rows);
+    case 'table':return rows.flatMap(r=>[...r.cells]);
+    default:return [designCell];
+  }
+}
+function updateShadeContext(){
+  if(!designCell)return;
+  const cells=shadeScopeCells(),ri=designCell.parentElement.rowIndex+1,ci=designCell.cellIndex+1;
+  $('shadeContext').textContent=`Starting cell: row ${ri}, column ${ci}. ${cells.length} cell${cells.length===1?'':'s'} will be affected.`;
+  const targetSet=new Set(cells),preview=$('designPreview').querySelector('table');
+  if(preview)for(const [r,row] of [...designTarget.rows].entries())for(const [c,cell] of [...row.cells].entries()){
+    const target=preview.rows[r]?.cells[c];if(target){target.classList.toggle('shade-target-preview',targetSet.has(cell));target.setAttribute('aria-selected',String(targetSet.has(cell)));}
+  }
+}
+$('shadeTarget').addEventListener('change',updateShadeContext);
 function shadeCells(remove){
-  const scope=$('shadeTarget').value, rows=[...designTarget.rows];let cells=[designCell];
-  if(scope==='selection')cells=designSelection;else if(scope==='row')cells=[...designCell.parentElement.cells];else if(scope==='column')cells=rows.map(r=>r.cells[designCell.cellIndex]).filter(Boolean);else if(scope==='table')cells=rows.flatMap(r=>[...r.cells]);
+  const cells=shadeScopeCells();
   for(const c of cells)shadeDraft.set(c,remove?'':$('shadeColor').value);
   $('designMessage').textContent=`${remove?'Removed custom shading from':'Set shading for'} ${cells.length} cell${cells.length===1?'':'s'} in preview. Click Apply design to save.`;refreshDesign();
 }
@@ -1257,6 +1325,6 @@ $('tableDesignForm').addEventListener('submit',e=>{
   for(const [c,edges] of borderDraft)if(designTarget.contains(c))writeCellBorders(c,edges);
   const cell=designCell;clearTableSelection();designDialog.close();focusCell(cell);changed();
 });
-designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];shadeDraft.clear();borderDraft.clear();});
+designDialog.addEventListener('close',()=>{designDraft=null;designTarget=null;designCell=null;designSelection=[];designPreviewAnchor=null;shadeDraft.clear();borderDraft.clear();});
 
 restore(); changed(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);
