@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=unified-text-styles-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="script.js?v=unified-text-styles-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=unified-text-styles-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="script.js?v=cell-paste-row-column-choice-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -120,7 +120,7 @@
     </div>
     <button type="button" class="table-menu-item table-category" data-category="select" aria-expanded="false" aria-controls="table-select">Select <span>›</span></button>
     <div class="table-submenu" id="table-select" hidden>
-      <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button>
+      <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button><button type="button" data-table-action="select-rows">Rows…</button><button type="button" data-table-action="select-columns">Columns…</button>
     </div>
     <button type="button" id="copyTable" class="table-menu-item" title="Copy the entire table with its design">Copy table <span aria-hidden="true">⧉</span></button>
     <button type="button" id="duplicateTable" class="table-menu-item" data-table-action="duplicate-table" title="Copy the entire table below the original">Duplicate table <span aria-hidden="true">⧉</span></button>
@@ -146,6 +146,16 @@
     <p id="tableQuantitySummary" class="quantity-hint" aria-live="polite"></p>
     <div class="dialog-actions"><button type="button" id="cancelTableQuantity">Cancel</button><button class="primary" type="submit" id="applyTableQuantity">Insert</button></div>
   </form>
+</dialog>
+<dialog id="cellPasteDialog" aria-labelledby="cellPasteTitle" aria-describedby="cellPasteSummary">
+  <h2 id="cellPasteTitle">Paste copied cells</h2>
+  <p id="cellPasteSummary" class="design-hint"></p>
+  <div class="size-fields">
+    <button type="button" class="wide primary" data-cell-paste="row">Add as new row(s) below</button>
+    <button type="button" class="wide primary" data-cell-paste="column">Add as new column(s) to the right</button>
+    <button type="button" class="wide" data-cell-paste="replace">Paste into existing cells</button>
+  </div>
+  <div class="dialog-actions"><button type="button" data-cell-paste="cancel">Cancel</button></div>
 </dialog>
 <dialog id="tableDesignDialog" aria-labelledby="tableDesignTitle">
   <form id="tableDesignForm">

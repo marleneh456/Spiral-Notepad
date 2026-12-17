@@ -647,7 +647,10 @@ function command(name, value = null) {
 }
 document.addEventListener('selectionchange', () => { capture(); updateTools(); });
 notes.addEventListener('input', changed);
-notes.addEventListener('paste', handleNotebookPaste);
+document.addEventListener('paste',e=>{
+  const target=e.target,active=document.activeElement;
+  if(notes.contains(target)||((target===document||target===document.body||target===document.documentElement)&&notes.contains(active)))handleNotebookPaste(e);
+},true);
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
 heading.addEventListener('input', () => { save(); if(heading.selectionEnd===heading.value.length && headingViewport.scrollWidth>headingViewport.clientWidth) headingViewport.scrollLeft=headingViewport.scrollWidth; });
 heading.addEventListener('focus',updateTools);
@@ -992,7 +995,7 @@ $('clear').addEventListener('click', () => {
 });
 // Notepad-style table picker and contextual table editing.
 const tableMenu = $('tableMenu'), tableButton = $('table'), tableGrid = $('tableGrid');
-let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null, explicitTableRange = null;
+let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null, explicitTableRange = null, preservedTouchSelection = null;
 let tableInsertionRange = null, gridGesture = null, lastGridTouch = null;
 // Keep the chosen cell while the menu itself has focus (especially on touch).
 let tableMenuCell = null;
@@ -1018,13 +1021,17 @@ function cellAt(node) {
   const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
   return cell && notes.contains(cell) ? cell : null;
 }
+// Blank formatting wrappers and browser placeholder BRs are not content.
+function isBlankTableCell(cell){
+  return Boolean(cell&&notes.contains(cell)&&!cell.textContent.replace(/[\u200b\ufeff]/g,'').trim()&&!cell.querySelector('img,table'));
+}
 function currentCell() {
   const s = window.getSelection();
   return cellAt(s.anchorNode) || selectedCells.find(c=>notes.contains(c)) || (activeCell && notes.contains(activeCell) ? activeCell : null);
 }
 function clearTableSelection() {
   for (const cell of selectedCells) cell.classList.remove('table-selected');
-  selectedCells = []; selectedKind = ''; cellAnchor = null; explicitTableRange = null;
+  selectedCells = []; selectedKind = ''; cellAnchor = null; explicitTableRange = null; preservedTouchSelection=null;
   refreshSelectionActions();
 }
 function rectangularCells(a,b) {
@@ -1051,6 +1058,9 @@ function selectNativeTableRange(){
   const cells=[...selectedCells].sort((a,b)=>a.parentElement.rowIndex-b.parentElement.rowIndex||a.cellIndex-b.cellIndex);
   const r=document.createRange();
   if(selectedKind==='table')r.selectNode(cells[0].closest('table'));
+  // Keep a single blank cell's native range inside the cell. Typing or
+  // ordinary text paste must never replace the table structure.
+  else if(cells.length===1&&isBlankTableCell(cells[0]))r.selectNodeContents(cells[0]);
   else {r.setStartBefore(cells[0]);r.setEndAfter(cells.at(-1));}
   explicitTableRange=r.cloneRange();
   const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);savedRange=r.cloneRange();
@@ -1069,7 +1079,7 @@ function nativeTableObject(includePartial=false){
     // Highlighting every word of a cell copies the cell; a partial word or
     // phrase remains ordinary text, so text formatting still works normally.
     const full=document.createRange();full.selectNodeContents(a);
-    if(includePartial||(r.toString()&&r.toString()===full.toString()))return {kind:'cells',node:a.closest('table'),cells:[a]};
+    if(includePartial||isBlankTableCell(a)||(r.toString()&&r.toString()===full.toString()))return {kind:'cells',node:a.closest('table'),cells:[a]};
     return null;
   }
   const tableAt=n=>(n?.nodeType===1?n:n?.parentElement)?.closest('table');
@@ -1078,7 +1088,12 @@ function nativeTableObject(includePartial=false){
   const all=Array.from(table.rows).flatMap(row=>Array.from(row.cells));
   const cells=a&&b?rectangularCells(a,b):all.filter(c=>r.intersectsNode(c));
   if(!cells.length)return null;
-  if(cells.length===all.length)return {kind:'table',node:table};
+  if(cells.length===all.length){
+    const dims=tableDimensions(table);
+    if(cells.length>1&&dims.rows===1)return {kind:'cells',node:table,cells,axis:'row'};
+    if(cells.length>1&&dims.cols===1)return {kind:'cells',node:table,cells,axis:'column'};
+    return {kind:'table',node:table};
+  }
   return {kind:'cells',node:table,cells};
 }
 function focusCell(cell) {
@@ -1191,19 +1206,71 @@ for(const b of tableMenu.querySelectorAll('[data-category]')) b.addEventListener
 document.addEventListener('pointerdown', e=>{if(!tableMenu.contains(e.target)&&!tableButton.contains(e.target)) closeTableMenu();});
 document.addEventListener('keydown', e=>{if(e.key==='Escape'){closeTableMenu();clearTableSelection();}});
 window.addEventListener('resize',positionTableMenu);window.addEventListener('scroll',positionTableMenu,{passive:true});
+let blankCellDrag=null;
 notes.addEventListener('pointerdown',e=>{
   const cell=cellAt(e.target);
+  // Long-pressing an already selected row/column must not clear the app
+  // selection before the phone's native Copy menu has a chance to open.
+  if((e.pointerType==='touch'||e.pointerType==='pen'||e.button===2)&&cell&&selectedCells.includes(cell)){
+    preservedTouchSelection={cell,started:performance.now()};blankCellDrag=null;return;
+  }
+  preservedTouchSelection=null;
+  blankCellDrag=e.pointerType==='mouse'&&e.button===0&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&cell?{cell,x:e.clientX,y:e.clientY}:null;
   if(cell&&e.button===0&&(e.shiftKey||e.ctrlKey||e.metaKey)&&!e.target.closest('a')){
     const anchor=cellAnchor||currentCell()||cell;
     if(anchor.closest('table')===cell.closest('table')){
       e.preventDefault();
       let cells;
+      // Extend a selected row/column as complete rows/columns, not just the
+      // rectangle between the two clicked cells.
+      const axis=['row','column'].includes(selectedKind)?selectedKind:'';
+      if(axis&&selectedCells.length){
+        const table=cell.closest('table'),all=[...table.rows].flatMap(r=>[...r.cells]);
+        const index=c=>axis==='row'?c.parentElement.rowIndex:c.cellIndex;
+        const a=index(anchor),b=index(cell),chosen=new Set(selectedCells.map(index));
+        if(e.shiftKey){chosen.clear();for(let n=Math.min(a,b);n<=Math.max(a,b);n++)chosen.add(n);}
+        else if(chosen.has(b))chosen.delete(b);else chosen.add(b);
+        focusCell(cell);markCells(all.filter(c=>chosen.has(index(c))),anchor,axis);return;
+      }
       if(e.shiftKey)cells=rectangularCells(anchor,cell);
-      else {const previous=selectedCells.length?selectedCells.filter(c=>c.closest('table')===cell.closest('table')):[anchor];cells=previous.includes(cell)?previous.filter(c=>c!==cell):[...previous,cell];}
+      else {const previous=selectedCells.filter(c=>c.closest('table')===cell.closest('table'));cells=previous.length?(previous.includes(cell)?previous.filter(c=>c!==cell):[...previous,cell]):[...new Set([anchor,cell])];}
       focusCell(cell);markCells(cells,anchor);return;
     }
   }
   clearTableSelection();activeCell=cell;cellAnchor=cell;
+});
+// A blank cell has no words to highlight. Select it directly on click/tap,
+// and allow a mouse drag over blank cells to select a rectangular group.
+// Touch scrolling is left alone; Select Row/Column and the toolbar also work.
+notes.addEventListener('pointerup',e=>{
+  const start=blankCellDrag;blankCellDrag=null;
+  if(!start||Math.hypot(e.clientX-start.x,e.clientY-start.y)<6)return;
+  const end=cellAt(e.target);
+  if(!end||!notes.contains(start.cell)||end===start.cell||end.closest('table')!==start.cell.closest('table'))return;
+  const cells=rectangularCells(start.cell,end);
+  // A drag from one cell to another is a structural selection, including
+  // filled and empty cells. A drag within one cell is still normal text.
+  const table=start.cell.closest('table'),item={kind:'cells',node:table,cells};
+  const axis=copiedCellAxis(item),dims=tableDimensions(table);
+  const all=[...table.rows].reduce((n,r)=>n+r.cells.length,0);
+  const kind=axis||(cells.length===all?(dims.rows===1?'row':dims.cols===1?'column':'table'):'cells');
+  focusCell(start.cell);markCells(cells,start.cell,kind);
+});
+notes.addEventListener('pointercancel',()=>{blankCellDrag=null;});
+notes.addEventListener('click',e=>{
+  if(preservedTouchSelection){
+    const held=preservedTouchSelection,cell=cellAt(e.target);
+    // A normal tap resumes editing; a long press keeps the structural
+    // selection for Copy. A different cell always becomes the new target.
+    if(cell===held.cell&&performance.now()-held.started>=450)return;
+    clearTableSelection();if(cell)focusCell(cell);
+  }
+  if(e.button!==0||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||selectedCells.length)return;
+  const cell=cellAt(e.target);
+  if(!isBlankTableCell(cell))return;
+  const selection=window.getSelection();
+  if(selection?.rangeCount&&!selection.isCollapsed&&selection.toString().trim())return;
+  focusCell(cell);markCells([cell],cell,'cell');
 });
 heading.addEventListener('focus',()=>{clearTableSelection();activeCell=null;});
 document.addEventListener('selectionchange',()=>{
@@ -1219,8 +1286,9 @@ function insertTable(rows,cols) {
 }
 // Inherit persistent cell formatting, not computed banding or the temporary
 // blue selection highlight. The table design repaints positional styles.
-function blankCell(row,index,source=null) {
-  const c=row.insertCell(index);
+function blankCell(row,index,source=null,header=false) {
+  const c=header?document.createElement('th'):row.insertCell(index);
+  if(header)row.insertBefore(c,row.cells[index]||null);
   if(source){
     if(validColor(source.dataset.cellShade))c.dataset.cellShade=source.dataset.cellShade;
     writeCellBorders(c,readCellBorders(source));
@@ -1245,23 +1313,23 @@ function removeWholeTable(table) {
 // has focus. No table mutations happen until the user confirms the count.
 const quantityDialog=$('tableQuantityDialog'), quantityInput=$('tableQuantity');
 let quantityTarget=null;
-const quantityActions=new Set(['column-left','column-right','row-above','row-below','delete-row','delete-column']);
+const quantityActions=new Set(['column-left','column-right','row-above','row-below','delete-row','delete-column','select-rows','select-columns']);
 function tableDimensions(table) {
   return {rows:table.rows.length,cols:Math.max(0,...Array.from(table.rows,r=>r.cells.length))};
 }
 function quantityBounds(action,cell,direction='forward') {
   const dims=tableDimensions(cell.closest('table'));
-  const isRow=action.includes('row'), deleting=action.startsWith('delete-');
+  const isRow=action.includes('row'), deleting=action.startsWith('delete-'), selecting=action.startsWith('select-');
   const index=isRow?cell.parentElement.rowIndex:cell.cellIndex;
   const total=isRow?dims.rows:dims.cols;
-  return {dims,isRow,deleting,index,total,max:deleting?(direction==='backward'?index+1:total-index):(isRow?100:50)};
+  return {dims,isRow,deleting,selecting,index,total,max:deleting||selecting?(direction==='backward'?index+1:total-index):(isRow?100:50)};
 }
 function refreshQuantity() {
   if(!quantityTarget)return;
   const {action,cell}=quantityTarget;
   if(!notes.contains(cell))return;
   const direction=$('tableQuantityDirection').value;
-  const {dims,isRow,deleting,index,total,max}=quantityBounds(action,cell,direction);
+  const {dims,isRow,deleting,selecting,index,total,max}=quantityBounds(action,cell,direction);
   quantityInput.max=String(max);
   const n=quantityInput.valueAsNumber, valid=Number.isInteger(n)&&n>=1&&n<=max;
   const unit=isRow?'row':'column', units=unit+(n===1?'':'s');
@@ -1273,23 +1341,26 @@ function refreshQuantity() {
     else if(deleting){
       const first=direction==='backward'?index-n+1:index, last=first+n-1;
       message=`Delete ${units} ${first+1}${first===last?'':'–'+(last+1)}. Their contents will be removed. ${total-n} ${unit}${total-n===1?'':'s'} will remain.`;
+    }else if(selecting){
+      const first=direction==='backward'?index-n+1:index,last=first+n-1;
+      message=`Select ${units} ${first+1}${first===last?'':'–'+(last+1)}.`;
     }else{
       const where=action.split('-')[1];
       message=`Insert ${n} ${units} ${where==='left'||where==='right'?'to the '+where+' of':where} the selected ${unit}. The table will have ${total+n} ${unit}s.`;
     }
   }
   const summary=$('tableQuantitySummary');summary.textContent=message;summary.dataset.danger=String(valid&&deleting);
-  const apply=$('applyTableQuantity');apply.disabled=!valid;apply.textContent=removesAll?'Delete table':(deleting?'Delete':'Insert')+(valid?' '+n+' '+units:'');
+  const apply=$('applyTableQuantity');apply.disabled=!valid;apply.textContent=removesAll?'Delete table':(deleting?'Delete':selecting?'Select':'Insert')+(valid?' '+n+' '+units:'');
 }
 function openQuantity(action,cell) {
   closeTableMenu();hideLinkPreview();
   quantityTarget={action,cell};
-  const isRow=action.includes('row'), deleting=action.startsWith('delete-'), unit=isRow?'row':'column';
+  const isRow=action.includes('row'), deleting=action.startsWith('delete-'), selecting=action.startsWith('select-'), unit=isRow?'row':'column';
   const direction=$('tableQuantityDirection');
   direction.options[0].textContent=isRow?'Selected row and below':'Selected column and right';
   direction.options[1].textContent=isRow?'Selected row and above':'Selected column and left';
-  direction.value='forward';$('tableQuantityDirectionLabel').hidden=!deleting;
-  $('tableQuantityTitle').textContent=deleting?'Delete '+unit+'s':'Insert '+unit+'s '+action.split('-')[1];
+  direction.value='forward';$('tableQuantityDirectionLabel').hidden=!deleting&&!selecting;
+  $('tableQuantityTitle').textContent=deleting?'Delete '+unit+'s':selecting?'Select '+unit+'s':'Insert '+unit+'s '+action.split('-')[1];
   $('tableQuantityLabel').textContent='Number of '+unit+'s';quantityInput.value='1';refreshQuantity();
   quantityDialog.showModal();quantityInput.focus();quantityInput.select();
 }
@@ -1361,6 +1432,14 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
   if(!cell||!notes.contains(cell)){closeTableMenu();return;}
   const table=cell.closest('table'), row=cell.parentElement, ri=row.rowIndex, ci=cell.cellIndex;
   const rows=[...table.rows];clearTableSelection();closeTableMenu();
+  if(action==='select-rows'||action==='select-columns'){
+    const axis=action==='select-rows'?'row':'column',isRow=axis==='row',index=isRow?ri:ci;
+    const {max}=quantityBounds(action,cell,direction);
+    if(!Number.isInteger(quantity)||quantity<1||quantity>max)return;
+    const first=direction==='backward'?index-quantity+1:index,last=first+quantity-1;
+    const selected=rows.flatMap(r=>[...r.cells]).filter(c=>{const n=isRow?c.parentElement.rowIndex:c.cellIndex;return n>=first&&n<=last;});
+    focusCell(cell);markCells(selected,cell,axis);return;
+  }
   if(action.startsWith('select-')) {
     selectedKind=action.slice(7);
     selectedCells=selectedKind==='cell'?[cell]:selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
@@ -1715,24 +1794,32 @@ async function prepareClipboardImage(file,source,target){
   }catch(err){alert(err.message||'Unable to paste that image.');}
   finally{clipboardImagePending=false;}
 }
+const spiralClipboardType='application/x-spiral-notepad-html';
+function clipboardDataText(data,type){try{return data.getData(type)||'';}catch{return '';}}
 function handleNotebookPaste(e){
-  const data=e.clipboardData;if(!data)return;
-  e.preventDefault();capture();
-  const html=data.getData('text/html'),text=data.getData('text/plain');
+  const data=e.clipboardData||e.dataTransfer;if(!data||!e.cancelable)return;
+  e.preventDefault();
+  // A long press on a selected source can also be used as a Paste
+  // destination. Use the actual pressed cell instead of the source range.
+  if(preservedTouchSelection&&notes.contains(preservedTouchSelection.cell)){
+    const target=preservedTouchSelection.cell;clearTableSelection();focusCell(target);
+  }
+  capture();
+  const html=clipboardDataText(data,'text/html'),text=clipboardDataText(data,'text/plain');
   const range=inNotes(savedRange)?savedRange.cloneRange():null, sheet=activeSheet();
-  const payload=parseCutHTML(html);
+  const payload=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(html);
   if(payload){pasteCutPayload(payload,range);return;}
   if(matchingStructuredClipboard(cutItem,text)&&confirm('Paste the copied cells or table with its design? Choose Cancel to paste words only.')){pasteCutPayload(cutItem,range);return;}
-  else if(matchingStructuredClipboard(cutItem,text)){restoreSelection();document.execCommand('insertText',false,text);return;}
+  else if(matchingStructuredClipboard(cutItem,text)){if(text!==emptyCellClipboardMarker){restoreSelection();document.execCommand('insertText',false,text);}return;}
   const ordinary=ordinaryTableClipboard(html);
   const files=[...Array.from(data.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean),...Array.from(data.files||[]).filter(f=>f.type.startsWith('image/'))];
   const file=files.find(f=>clipboardImageType.test(f.type))||files[0];
   const source=clipboardImageSource(html);
   if(!ordinary&&(file||source)){void prepareClipboardImage(file,source,pasteImageTarget());return;}
-  const finish=()=>{if(activeSheet()!==sheet)return;if(ordinary){pasteCutPayload(ordinary,range);return;}if(text){savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}};
+  const finish=()=>{if(activeSheet()!==sheet)return;if(ordinary){pasteCutPayload(ordinary,range);return;}if(text&&text!==emptyCellClipboardMarker){savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}};
   // Across notebook windows, the original payload may be in IndexedDB.
   if(structuredClipboardEligible&&!cutItem&&text){
-    store.readCutClipboard().then(saved=>{if(activeSheet()!==sheet)return;if(matchingStructuredClipboard(saved,text)){if(confirm('Paste the copied cells or table with its design? Choose Cancel to paste words only.'))pasteCutPayload(saved,range);else {savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}}else finish();},finish);return;
+    store.readCutClipboard().then(saved=>{if(activeSheet()!==sheet)return;if(matchingStructuredClipboard(saved,text)){if(confirm('Paste the copied cells or table with its design? Choose Cancel to paste words only.'))pasteCutPayload(saved,range);else if(text!==emptyCellClipboardMarker){savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}}else finish();},finish);return;
   }
   finish();
 }
@@ -2468,16 +2555,34 @@ function objectSelection(){
   const cells=selectedCells.filter(c=>notes.contains(c));
   if(!cells.length)return null;
   const table=cells[0].closest('table');
-  return selectedKind==='table'?{kind:'table',node:table}:{kind:'cells',cells,node:table};
+  return selectedKind==='table'?{kind:'table',node:table}:{kind:'cells',cells,node:table,axis:['row','column'].includes(selectedKind)?selectedKind:undefined};
 }
 function copyTarget(includePartial=false){return objectSelection()||nativeTableObject(includePartial);}
+// Recognize complete highlighted rows/columns as well as explicit menu
+// selections. A single cell or ambiguous whole-table highlight stays generic.
+function copiedCellAxis(item){
+  if(item?.kind!=='cells'||!item.cells.length)return '';
+  if(['row','column'].includes(item.axis))return item.axis;
+  if(item.cells.length<2)return '';
+  const chosen=new Set(item.cells),table=item.node;
+  const rowIds=new Set(item.cells.map(c=>c.parentElement.rowIndex)),colIds=new Set(item.cells.map(c=>c.cellIndex));
+  const fullRows=[...rowIds].every(r=>[...table.rows[r].cells].every(c=>chosen.has(c)));
+  const fullCols=[...table.rows].every(r=>[...colIds].every(ci=>!r.cells[ci]||chosen.has(r.cells[ci])));
+  return fullRows&&!fullCols?'row':fullCols&&!fullRows?'column':'';
+}
+function axisDescription(item,axis){
+  const count=new Set(item.cells.map(c=>axis==='row'?c.parentElement.rowIndex:c.cellIndex)).size;
+  return {count,noun:axis+(count===1?'':'s')};
+}
 function refreshSelectionActions(){
   const explicit=objectSelection(),item=explicit||nativeTableObject(true);
   selectionActions.hidden=!item;
-  $('selectionActionLabel').textContent=!item?'':item.kind==='image'?'Image selected':item.kind==='table'?'Table selected':`${item.cells.length} cell${item.cells.length===1?'':'s'} selected`;
-  $('copySelection').textContent=item?.kind==='table'?'Copy table':item?.kind==='cells'?'Copy cells':'Copy image';
-  $('copyWordsSelection').hidden=!item||item.kind==='image';
+  const axis=copiedCellAxis(item),desc=axis?axisDescription(item,axis):null;
+  $('selectionActionLabel').textContent=!item?'':item.kind==='image'?'Image selected':item.kind==='table'?'Table selected':desc?`${desc.count} ${desc.noun} selected`:`${item.cells.length} cell${item.cells.length===1?'':'s'} selected`;
+  $('copySelection').textContent=item?.kind==='table'?'Copy table':item?.kind==='cells'?'Copy '+(desc?.noun||'cells'):'Copy image';
+  $('copyWordsSelection').hidden=!item||item.kind==='image'||(item.kind==='cells'&&item.cells.every(isBlankTableCell));
   $('cutSelection').hidden=$('deleteSelection').hidden=!explicit;
+  $('deleteSelection').textContent=explicit?.kind==='cells'&&explicit.cells.every(isBlankTableCell)?'Delete cell'+(explicit.cells.length===1?'':'s'):'Delete';
 }
 function selectedWords(item){
   const sel=window.getSelection();
@@ -2502,6 +2607,10 @@ function selectNotebookImage(img){
 function encodeCut(item,copy=false){
   if(item.kind==='image'||item.kind==='table')return {kind:item.kind,html:cleanHTML(item.node.outerHTML)};
   const r0=Math.min(...item.cells.map(c=>c.parentElement.rowIndex)),c0=Math.min(...item.cells.map(c=>c.cellIndex));
+  const axis=copy?copiedCellAxis(item):'';
+  const indexes=axis?[...new Set(item.cells.map(c=>axis==='row'?c.parentElement.rowIndex:c.cellIndex))].sort((a,b)=>a-b):[];
+  const compact=new Map(indexes.map((n,i)=>[n,i]));
+  const dims=axis?tableDimensions(item.node):null;
   const shell=item.node.cloneNode(false);
   const cells=item.cells.map(c=>{
     const clone=c.cloneNode(true);const rgb=c.style.backgroundColor.match(/\d+/g);
@@ -2510,14 +2619,23 @@ function encodeCut(item,copy=false){
     for(const side of borderSides){const neighbor=neighborCell(item.node,c,side),other=neighbor?readCellBorders(neighbor)[oppositeSide[side]]:undefined;const own=edges[side];const override=(side==='top'||side==='left')?(other??own):(own??other);edges[side]=override!==undefined?override:(matchesBorder(design.borders,side,!!neighbor)?defaultBorder(design):false);}
     writeCellBorders(clone,edges);
     if(!clone.style.fontWeight&&c.dataset.tableThemeWeight)clone.style.fontWeight=c.dataset.tableThemeWeight;
-    return {r:c.parentElement.rowIndex-r0,c:c.cellIndex-c0,html:cleanHTML(c.innerHTML),cellHTML:cleanHTML('<table><tbody><tr>'+clone.outerHTML+'</tr></tbody></table>')};
+    return {r:axis==='row'?compact.get(c.parentElement.rowIndex):axis==='column'?c.parentElement.rowIndex:c.parentElement.rowIndex-r0,c:axis==='column'?compact.get(c.cellIndex):axis==='row'?c.cellIndex:c.cellIndex-c0,html:cleanHTML(c.innerHTML),cellHTML:cleanHTML('<table><tbody><tr>'+clone.outerHTML+'</tr></tbody></table>')};
   });
-  return {kind:'cells',cells,tableDesign:cleanHTML(shell.outerHTML)};
+  return {kind:'cells',cells,tableDesign:cleanHTML(shell.outerHTML),...(copy&&!axis?{pasteChoice:true}:{}),...(axis?{axis,axisRows:axis==='row'?indexes.length:dims.rows,axisCols:axis==='column'?indexes.length:dims.cols}:{})};
+}
+function clipboardCellDimensions(payload){
+  let rows=0,cols=0;
+  for(const c of payload.cells||[]){rows=Math.max(rows,c.r+1);cols=Math.max(cols,c.c+1);}
+  if(['row','column'].includes(payload.axis)){
+    if(Number.isSafeInteger(payload.axisRows)&&payload.axisRows>=rows)rows=payload.axisRows;
+    if(Number.isSafeInteger(payload.axisCols)&&payload.axisCols>=cols)cols=payload.axisCols;
+  }
+  return {rows,cols};
 }
 function cellFragmentTable(payload){
   const template=document.createElement('template');template.innerHTML=cleanHTML(payload.tableDesign||'<table></table>');
   const table=template.content.querySelector('table')||document.createElement('table');table.replaceChildren();
-  const body=table.createTBody(), rows=Math.max(...payload.cells.map(c=>c.r))+1,cols=Math.max(...payload.cells.map(c=>c.c))+1;
+  const body=table.createTBody(),{rows,cols}=clipboardCellDimensions(payload);
   if(!Number.isInteger(rows)||!Number.isInteger(cols)||rows<1||cols<1||rows*cols>20000)return null;
   const map=new Map(payload.cells.map(c=>[c.r+':'+c.c,c]));
   for(let r=0;r<rows;r++){
@@ -2538,7 +2656,11 @@ function cutPlain(item){
 function cutHTML(payload){
   const wrapper=document.createElement('div');wrapper.dataset.spiralCut=payload.kind;
   if(payload.kind==='cells'){
+    if(payload.pasteChoice)wrapper.dataset.spiralPasteChoice='1';
+    if(['row','column'].includes(payload.axis)){wrapper.dataset.spiralAxis=payload.axis;wrapper.dataset.spiralRows=payload.axisRows;wrapper.dataset.spiralCols=payload.axisCols;}
     const table=cellFragmentTable(payload);if(!table)return '';
+    table.dataset.spiralCut='cells';if(payload.pasteChoice)table.dataset.spiralPasteChoice='1';
+    if(payload.axis){table.dataset.spiralAxis=payload.axis;table.dataset.spiralRows=payload.axisRows;table.dataset.spiralCols=payload.axisCols;}
     for(const c of payload.cells){const el=table.rows[c.r].cells[c.c];el.dataset.spiralRow=c.r;el.dataset.spiralCol=c.c;el.dataset.spiralCellDesign='1';}
     wrapper.append(table);
   }else wrapper.innerHTML=payload.html;
@@ -2551,10 +2673,17 @@ function parseCutHTML(html){
   if(kind==='image'||kind==='table')return {kind,html:cleanHTML(wrapper.innerHTML)};
   if(kind==='cells'){
     // Also accept the old clipboard format (direct div children).
-    const table=wrapper.firstElementChild?.tagName==='TABLE'?wrapper.firstElementChild:null;
+    const table=wrapper.tagName==='TABLE'?wrapper:wrapper.firstElementChild?.tagName==='TABLE'?wrapper.firstElementChild:null;
     const elements=(table?Array.from(table.rows).flatMap(r=>Array.from(r.cells)):[...wrapper.children]).filter(el=>el.hasAttribute('data-spiral-row')&&el.hasAttribute('data-spiral-col'));
-    const cells=elements.map(el=>({r:Number(el.dataset.spiralRow),c:Number(el.dataset.spiralCol),html:cleanHTML(el.innerHTML),...(el.dataset.spiralCellDesign==='1'?{cellHTML:cleanHTML('<table><tbody><tr>'+el.outerHTML+'</tr></tbody></table>')}:{})}));
-    if(cells.length&&cells.every(c=>Number.isInteger(c.r)&&Number.isInteger(c.c)&&c.r>=0&&c.c>=0&&c.r<1000&&c.c<1000))return {kind,cells,tableDesign:table?cleanHTML(table.cloneNode(false).outerHTML):undefined};
+    const axis=wrapper.dataset.spiralAxis||table?.dataset.spiralAxis;
+    const pasteChoice=(wrapper.dataset.spiralPasteChoice||table?.dataset.spiralPasteChoice)==='1';
+    let cells=elements.map(el=>({r:Number(el.dataset.spiralRow),c:Number(el.dataset.spiralCol),html:cleanHTML(el.innerHTML),...(el.dataset.spiralCellDesign==='1'?{cellHTML:cleanHTML('<table><tbody><tr>'+el.outerHTML+'</tr></tbody></table>')}:{})}));
+    // The axis clipboard represents a full rectangle, so even if a mobile
+    // serializer removes cell markers, the remaining table is sufficient.
+    if(table&&(['row','column'].includes(axis)||(pasteChoice&&!elements.length))&&elements.length!==Array.from(table.rows).reduce((n,r)=>n+r.cells.length,0)){
+      cells=Array.from(table.rows,(row,r)=>Array.from(row.cells,(el,c)=>({r,c,html:cleanHTML(el.innerHTML),cellHTML:cleanHTML('<table><tbody><tr>'+el.outerHTML+'</tr></tbody></table>')}))).flat();
+    }
+    if(cells.length&&cells.every(c=>Number.isInteger(c.r)&&Number.isInteger(c.c)&&c.r>=0&&c.c>=0&&c.r<1000&&c.c<1000))return {kind,cells,tableDesign:table?cleanHTML(table.cloneNode(false).outerHTML):undefined,...(pasteChoice?{pasteChoice:true}:{}),...(['row','column'].includes((wrapper.dataset.spiralAxis||table?.dataset.spiralAxis))?{axis:wrapper.dataset.spiralAxis||table.dataset.spiralAxis,axisRows:Number(wrapper.dataset.spiralRows||table?.dataset.spiralRows),axisCols:Number(wrapper.dataset.spiralCols||table?.dataset.spiralCols)}:{})};
   }
   return null;
 }
@@ -2574,7 +2703,7 @@ function ordinaryTableClipboard(html){
 }
 function rememberCut(payload,operation='Cut'){
   cutItem=payload;structuredClipboardEligible=true;const revision=++cutClipboardRevision;cutMemoryOnly=false;
-  $('cutClipboardStatus').textContent=operation==='Copied'?'Copied item is ready to paste.':'Cut item is ready to paste.';
+  $('cutClipboardStatus').textContent=operation==='Copied'?(payload.axis==='row'?'Rows copied. Tap a destination cell, then paste below.':payload.axis==='column'?'Columns copied. Tap a destination cell, then paste to the right.':'Copied item is ready to paste.'):'Cut item is ready to paste.';
   if(payload.kind==='table'){
     ++clipboardRequest;copiedTableHTML=payload.html;clipboardLocalOnly=true;refreshPasteButton();
   }
@@ -2586,7 +2715,20 @@ function rememberCut(payload,operation='Cut'){
     }catch{if(revision===cutClipboardRevision){cutMemoryOnly=true;$('cutClipboardStatus').textContent='Clipboard item is available in this window only. Paste before closing.';}}
   });
 }
-function removeSelectionItem(item){
+// Removing a blank cell (rather than clearing its already-empty contents)
+ // shifts only the cells to its right. Preserve all other cells and their styles.
+function removeEmptySelectedCells(cells){
+  if(!confirm('Delete the selected empty '+(cells.length===1?'cell':'cells')+'? Cells to the right will shift left. A row with no remaining cells will be removed.'))return true;
+  const table=cells[0].closest('table'),r0=cells[0].parentElement.rowIndex,c0=cells[0].cellIndex;
+  const rows=new Set(cells.map(c=>c.parentElement));
+  clearTableSelection();selectImage(null);
+  for(const c of cells)c.remove();
+  for(const row of rows)if(!row.cells.length)row.remove();
+  if(!table.rows.length)removeWholeTable(table);
+  else {const row=table.rows[Math.min(r0,table.rows.length-1)];focusCell(row.cells[Math.min(c0,row.cells.length-1)]);}
+  closeTableMenu();refreshSelectionActions();changed();return true;
+}
+function removeSelectionItem(item,removeEmpty=true){
   if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
   if(item.kind==='image'){
     const img=item.node;if(!notes.contains(img))return false;
@@ -2601,15 +2743,26 @@ function removeSelectionItem(item){
     clearTableSelection();selectImage(null);removeWholeTable(item.node);
   }else{
     const cells=item.cells.filter(c=>notes.contains(c));if(!cells.length)return false;
+    if(removeEmpty&&cells.every(isBlankTableCell))return removeEmptySelectedCells(cells);
     clearTableSelection();selectImage(null);
     for(const c of cells)c.replaceChildren(document.createElement('br'));
     focusCell(cells[0]);
   }
   closeTableMenu();refreshSelectionActions();changed();return true;
 }
+// A nonprinting marker lets a plain-text-only clipboard refer to an all-blank
+// structured copy. Never insert the marker as ordinary notebook text.
+const emptyCellClipboardMarker='\u2063\u200b\u2063';
 function writeSelectionClipboard(item,payload,event){
-  const plain=cutPlain(item),html=cutHTML(payload);payload.plain=plain;
-  if(event?.clipboardData){try{event.clipboardData.setData('text/plain',plain);}catch{}try{event.clipboardData.setData('text/html',html);}catch{}}
+  const words=cutPlain(item);
+  const plain=item.kind==='cells'&&item.cells.every(isBlankTableCell)&&!clipboardTextKey(words)?emptyCellClipboardMarker:words;
+  const html=cutHTML(payload);payload.plain=plain;
+  if(event?.clipboardData){
+    try{event.clipboardData.setData('text/plain',plain);}catch{}
+    try{event.clipboardData.setData('text/html',html);}catch{}
+    // Optional redundancy; unsupported platforms still use standard HTML.
+    try{event.clipboardData.setData(spiralClipboardType,html);}catch{}
+  }
   else if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
     try{navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([plain],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]).catch(()=>{});}catch{}
   }
@@ -2618,36 +2771,147 @@ function copySelected(event=null,item=objectSelection()||nativeTableObject()){
   if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
   const payload=encodeCut(item,true);
   writeSelectionClipboard(item,payload,event);rememberCut(payload,'Copied');
-  $('selectionActionLabel').textContent=item.kind==='table'?'Table copied':item.kind==='cells'?'Cells copied':'Image copied';
+  $('selectionActionLabel').textContent=item.kind==='table'?'Table copied':item.kind==='cells'?payload.axis?(payload.axis==='row'?'Rows copied — paste below':'Columns copied — paste right'):'Cells copied — paste to add':'Image copied';
   return true;
 }
 function cutSelected(event=null){
   const item=objectSelection();if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
   const payload=encodeCut(item);writeSelectionClipboard(item,payload,event);
-  rememberCut(payload);return removeSelectionItem(item);
+  rememberCut(payload);return removeSelectionItem(item,false);
 }
+// Extend the destination only as far as needed. Keep all existing cells
+// in place, and construct just the missing cells using the normal table
+// insertion formatting rules (including the header and table theme).
+function expandTableForPaste(table,rows,cols){
+  const existing=[...table.rows];
+  for(const row of existing){
+    const source=row.cells[row.cells.length-1]||null;
+    const header=row.rowIndex===0&&row.cells[0]?.tagName==='TH';
+    while(row.cells.length<cols)blankCell(row,-1,source,header);
+  }
+  const source=existing[existing.length-1];
+  while(table.rows.length<rows){
+    const row=table.insertRow(-1);
+    for(let c=0;c<cols;c++)blankCell(row,-1,source?.cells[c]||null);
+  }
+}
+function applyClipboardCell(cell,data){
+  if(data.cellHTML){
+    const template=document.createElement('template');template.innerHTML=cleanHTML(data.cellHTML);
+    const source=template.content.querySelector('td,th');
+    if(source){
+      for(const name of ['data-font-size','data-cell-shade','data-cell-borders','style'])cell.removeAttribute(name);
+      for(const a of source.attributes)cell.setAttribute(a.name,a.value);
+    }
+  }
+  cell.innerHTML=cleanHTML(data.html)||'<br>';
+}
+// Full rows and columns are inserted, never overwritten. Align to the
+// entire table, using the currently tapped cell only to pick the position.
+function insertCopiedAxis(table,anchor,payload){
+  const {rows,cols}=clipboardCellDimensions(payload),dims=tableDimensions(table);
+  if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows<1||cols<1||rows*cols>20000)return false;
+  const rowMode=payload.axis==='row',existing=[...table.rows],r0=anchor.parentElement.rowIndex,c0=anchor.cellIndex;
+  const width=Math.max(dims.cols,cols),height=Math.max(dims.rows,rows);
+  const added=rowMode?rows*width+(cols>dims.cols?existing.reduce((n,r)=>n+width-r.cells.length,0):0):
+    (height-dims.rows)*dims.cols+height*cols+existing.reduce((n,r)=>n+Math.max(0,(rows>dims.rows?dims.cols:c0+1)-r.cells.length),0);
+  if(!Number.isSafeInteger(added)||added>20000){alert('This paste would add too many cells at once. Please paste a smaller selection.');return false;}
+  clearTableSelection();selectImage(null);
+  const map=new Map(payload.cells.map(c=>[c.r+':'+c.c,c]));
+  let first=null;
+  if(rowMode){
+    if(cols>dims.cols)expandTableForPaste(table,dims.rows,width);
+    const source=anchor.parentElement;
+    for(let r=0;r<rows;r++){
+      const row=table.insertRow(r0+1+r);
+      for(let c=0;c<width;c++){
+        const cell=blankCell(row,-1,source.cells[c]||null),data=map.get(r+':'+c);
+        if(data)applyClipboardCell(cell,data);
+        if(!first)first=cell;
+      }
+    }
+  }else{
+    if(rows>dims.rows)expandTableForPaste(table,height,dims.cols);
+    for(const [r,row] of [...table.rows].entries()){
+      const source=row.cells[c0]||row.cells[row.cells.length-1]||null;
+      const header=r===0&&row.cells[0]?.tagName==='TH';
+      while(row.cells.length<c0+1)blankCell(row,-1,source,header);
+      for(let c=0;c<cols;c++){
+        const cell=blankCell(row,c0+1+c,source,header),data=map.get(r+':'+c);
+        if(data)applyClipboardCell(cell,data);
+        if(!first)first=cell;
+      }
+    }
+  }
+  focusCell(first);closeTableMenu();changed();return true;
+}
+function alignCellCopyForInsertion(payload,anchor,axis){
+  const {rows,cols}=clipboardCellDimensions(payload);
+  const ri=anchor.parentElement.rowIndex,ci=anchor.cellIndex;
+  return {...payload,pasteChoice:false,axis,
+    axisRows:axis==='row'?rows:ri+rows,
+    axisCols:axis==='column'?cols:ci+cols,
+    cells:payload.cells.map(c=>({...c,r:c.r+(axis==='column'?ri:0),c:c.c+(axis==='row'?ci:0)}))};
+}
+const cellPasteDialog=$('cellPasteDialog');
+let pendingCellPaste=null;
+function chooseCellPaste(payload,cell){
+  if(cellPasteDialog.open)return false;
+  pendingCellPaste={payload,cell,sheet:activeSheet()};
+  const {rows,cols}=clipboardCellDimensions(payload);
+  $('cellPasteSummary').textContent=payload.cells.length===1?'Add the copied cell to a new row or column, or replace the selected cell.':`Add the copied ${rows} × ${cols} cell group as new rows or columns, or paste into existing cells.`;
+  cellPasteDialog.showModal();return true;
+}
+function finishCellPaste(mode){
+  const pending=pendingCellPaste;pendingCellPaste=null;
+  if(cellPasteDialog.open)cellPasteDialog.close();
+  if(!pending||activeSheet()!==pending.sheet||!notes.contains(pending.cell)||!storageReady||syncApplying||externalChange||deletedHere)return;
+  const {cell,payload}=pending;
+  clearTableSelection();selectImage(null);focusCell(cell);
+  if(mode==='cancel')return;
+  let ok=false;
+  if(mode==='row'||mode==='column')ok=insertCopiedAxis(cell.closest('table'),cell,alignCellCopyForInsertion(payload,cell,mode));
+  else if(mode==='replace')ok=pasteCutPayload({...payload,pasteChoice:false},savedRange);
+  if(ok)$('cutClipboardStatus').textContent=mode==='row'?'Copied cells inserted below.':mode==='column'?'Copied cells inserted to the right.':'Copied cells pasted.';
+}
+for(const b of cellPasteDialog.querySelectorAll('[data-cell-paste]'))b.addEventListener('click',()=>finishCellPaste(b.dataset.cellPaste));
+cellPasteDialog.addEventListener('cancel',e=>{e.preventDefault();finishCellPaste('cancel');});
 function pasteCutPayload(payload,range=savedRange){
   if(!payload||!storageReady||syncApplying||externalChange||deletedHere)return false;
   if(payload.kind==='words'){savedRange=inNotes(range)?range.cloneRange():null;clearTableSelection();selectImage(null);restoreSelection();document.execCommand('insertText',false,payload.plain||'');changed();return true;}
   if(payload.kind==='cells'){
-    const cell=selectedKind!=='table'&&selectedCells.length?selectedCells[0]:(inNotes(range)?cellAt(range.startContainer):currentCell());if(!cell){const table=cellFragmentTable(payload);return table?pasteCutPayload({kind:'table',html:table.outerHTML},range):false;}
+    let cell=selectedKind!=='table'&&selectedCells.length?selectedCells[0]:(inNotes(range)?cellAt(range.startContainer):currentCell());
+    // If the copied group is still selected, a direct Paste duplicates it
+    // after the last selected row/column. A newly tapped cell remains the
+    // destination as usual.
+    if(payload.axis&&selectedKind===payload.axis&&selectedCells.length){
+      const index=c=>payload.axis==='row'?c.parentElement.rowIndex:c.cellIndex;
+      cell=selectedCells.reduce((last,c)=>index(c)>index(last)?c:last,selectedCells[0]);
+    }
+    if(!cell){const table=cellFragmentTable(payload);return table?pasteCutPayload({kind:'table',html:table.outerHTML},range):false;}
     const table=cell.closest('table'),r0=cell.parentElement.rowIndex,c0=cell.cellIndex;
-    const targets=payload.cells.map(c=>({cell:table.rows[r0+c.r]?.cells[c0+c.c],html:c.html,cellHTML:c.cellHTML}));
-    if(targets.some(t=>!t.cell)){alert('The destination table needs more rows or columns for these cells.');return false;}
-    if(targets.some(t=>t.cell.textContent.trim()||t.cell.querySelector('img,table'))&&!confirm('Replace the contents of the destination cells? Copied cell formatting will be applied; the table structure will be kept.'))return false;
+    if(!Array.isArray(payload.cells)||!payload.cells.length||!payload.cells.every(c=>c&&Number.isSafeInteger(c.r)&&Number.isSafeInteger(c.c)&&c.r>=0&&c.c>=0))return false;
+    if(['row','column'].includes(payload.axis))return insertCopiedAxis(table,cell,payload);
+    if(payload.pasteChoice)return chooseCellPaste(payload,cell);
+    const dims=tableDimensions(table);
+    let rows=dims.rows,cols=dims.cols;
+    const targets=payload.cells.map(c=>{
+      const r=r0+c.r,col=c0+c.c;
+      rows=Math.max(rows,r+1);cols=Math.max(cols,col+1);
+      return {r,col,cell:table.rows[r]?.cells[col],html:c.html,cellHTML:c.cellHTML};
+    });
+    const needsGrowth=targets.some(t=>!t.cell);
+    if(needsGrowth){
+      const added=(rows-dims.rows)*cols+[...table.rows].reduce((sum,row)=>sum+Math.max(0,cols-row.cells.length),0);
+      if(!Number.isSafeInteger(added)||added>20000){alert('This paste would add too many cells at once. Please paste a smaller selection.');return false;}
+    }
+    // Ask before any mutation, so cancelling does not leave extra empty cells.
+    if(targets.some(t=>t.cell&&(t.cell.textContent.trim()||t.cell.querySelector('img,table')))&&!confirm('Replace the contents of the destination cells? Copied cell formatting will be applied.'+(needsGrowth?' Missing rows or columns will be added automatically.':' The table structure will be kept.')))return false;
     clearTableSelection();selectImage(null);
+    if(needsGrowth)expandTableForPaste(table,rows,cols);
     for(const t of targets){
-      if(t.cellHTML){
-        const template=document.createElement('template');template.innerHTML=cleanHTML(t.cellHTML);
-        const source=template.content.querySelector('td,th');
-        if(source){
-          // Keep the destination cell tag and table structure, but copy safe explicit cell styling.
-          const keep=['data-font-size','data-cell-shade','data-cell-borders','style'];
-          for(const name of keep)t.cell.removeAttribute(name);
-          for(const a of source.attributes)t.cell.setAttribute(a.name,a.value);
-        }
-      }
-      t.cell.innerHTML=cleanHTML(t.html)||'<br>';
+      t.cell=table.rows[t.r].cells[t.col];
+      applyClipboardCell(t.cell,t);
     }
     focusCell(cell);closeTableMenu();changed();return true;
   }
@@ -2673,7 +2937,7 @@ $('pasteCutItem').addEventListener('click',async()=>{
   if(activeSheet()!==sheet)return;
   if(!payload){$('cutClipboardStatus').textContent='Copy or cut an image, table or cells first.';return;}
   if(inNotes(range)){savedRange=range;restoreSelection();}
-  if(pasteCutPayload(payload,range))$('cutClipboardStatus').textContent='Clipboard item pasted.';
+  if(pasteCutPayload(payload,range))$('cutClipboardStatus').textContent=cellPasteDialog.open?'Choose how to add the copied cells.':'Clipboard item pasted.';
 });
 for(const b of selectionActions.querySelectorAll('button'))b.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)e.preventDefault();});
 $('copySelection').addEventListener('click',()=>copySelected(null,copyTarget(true)));
@@ -2683,8 +2947,28 @@ $('deleteSelection').addEventListener('click',()=>removeSelectionItem(objectSele
 $('cancelSelection').addEventListener('click',()=>{selectImage(null);clearTableSelection();const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))s.collapseToEnd();capture();});
 // Capture before the editor's regular text/indent handlers. Only explicit object
 // selections are affected, not ordinary highlighted text or a caret in a cell.
+let keyboardCopyItem=null,keyboardCopyHandled=false;
+function copyWithKeyboard(item){
+  keyboardCopyItem=item;keyboardCopyHandled=false;
+  try{document.execCommand('copy');}catch{}
+  const handled=keyboardCopyHandled;
+  keyboardCopyItem=null;keyboardCopyHandled=false;
+  return handled||copySelected(null,item);
+}
 notes.addEventListener('keydown',e=>{
-  if(e.isComposing||!objectSelection())return;
+  const explicit=objectSelection();if(e.isComposing)return;
+  const copying=(e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='c';
+  const item=explicit||(copying?nativeTableObject():null);if(!item)return;
+  const blank=item.kind==='cells'&&item.cells.every(isBlankTableCell);
+  // Native browser copying a column can otherwise include unrelated cells
+  // between its first and last selected cell. Route the keyboard command
+  // to the structural selection, including blank cells.
+  if(copying){
+    if(copyWithKeyboard(item)){e.preventDefault();e.stopImmediatePropagation();}return;
+  }
+  if(blank&&item.cells.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key.length===1||['Enter','Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))){
+    const cell=item.cells[0];clearTableSelection();focusCell(cell);return;
+  }
   if(e.key==='Backspace'||e.key==='Delete'){
     if(removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
   }else if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='x'){
@@ -2695,14 +2979,30 @@ notes.addEventListener('keydown',e=>{
 },true);
 document.addEventListener('copy',e=>{
   const sel=window.getSelection();const hasDifferentText=explicitTableRange&&sel?.rangeCount&&!sel.isCollapsed&&!sameSelectionRange(explicitTableRange,sel.getRangeAt(0));
-  const item=(hasDifferentText?null:objectSelection())||nativeTableObject();
-  const inside=notes.contains(e.target)||selectionActions.contains(e.target)||e.target===document.body||e.target===document.documentElement||e.target===document;
-  if(inside&&((item&&copySelected(e,item))||(!item&&nativeTableObject(true)&&copyWords(e)))){e.preventDefault();e.stopImmediatePropagation();}
-  else structuredClipboardEligible=false;
+  const explicit=objectSelection();
+  const item=keyboardCopyItem||((!hasDifferentText||preservedTouchSelection||explicitTableRange&&selectedCells.length)?explicit:null)||nativeTableObject();
+  const inside=Boolean(keyboardCopyItem)||notes.contains(e.target)||selectionActions.contains(e.target)||e.target===document.body||e.target===document.documentElement||e.target===document;
+  if(inside&&((item&&copySelected(e,item))||(!item&&nativeTableObject(true)&&copyWords(e)))){
+    if(keyboardCopyItem)keyboardCopyHandled=true;
+    e.preventDefault();e.stopImmediatePropagation();
+  }else structuredClipboardEligible=false;
 },true);
 notes.addEventListener('cut',e=>{if(objectSelection()&&cutSelected(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
 notes.addEventListener('beforeinput',e=>{
-  if(!objectSelection()||!e.cancelable||e.isComposing)return;
+  // Some touch keyboards expose the clipboard via beforeinput rather than
+  // a standalone paste event. A handled paste is cancelled, so it does
+  // not also perform this default insertion.
+  if(e.inputType==='insertFromPaste'&&e.cancelable){
+    if(e.dataTransfer){handleNotebookPaste(e);return;}
+    if(typeof e.data==='string'&&e.data){handleNotebookPaste({clipboardData:{getData:type=>type==='text/plain'?e.data:''},cancelable:true,preventDefault:()=>e.preventDefault()});return;}
+  }
+  const item=objectSelection();if(!item)return;
+  // Virtual keyboards and IMEs can insert without a keydown. Release a
+  // one-cell blank selection to an internal caret before entering text.
+  if(item.kind==='cells'&&item.cells.length===1&&isBlankTableCell(item.cells[0])&&e.inputType.startsWith('insert')&&e.inputType!=='insertFromPaste'){
+    const cell=item.cells[0];clearTableSelection();focusCell(cell);return;
+  }
+  if(!e.cancelable||e.isComposing)return;
   if(e.inputType==='deleteByCut'?cutSelected():['deleteContentBackward','deleteContentForward'].includes(e.inputType)&&removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
 },true);
 // Once normal text editing resumes, old object selection must not delete it.
@@ -2710,6 +3010,11 @@ notes.addEventListener('input',()=>selectImage(null));
 notes.addEventListener('pointerdown',e=>{if(e.target.tagName!=='IMG')selectImage(null);},true);
 document.addEventListener('selectionchange',()=>{
   const s=window.getSelection();if(s?.rangeCount&&sameSelectionRange(explicitTableRange,s.getRangeAt(0)))return;
+  if(preservedTouchSelection&&selectedCells.includes(preservedTouchSelection.cell))return;
+  // Browser selection ranges may be normalized across row boundaries.
+  // Preserve an explicit row/column unless a normal pointer gesture,
+  // input or navigation actually cleared it.
+  if(explicitTableRange&&selectedCells.length)return;
   if(s?.rangeCount&&inNotes(s.getRangeAt(0))&&!s.isCollapsed&&s.toString().length){
     selectImage(null);clearTableSelection();
   }

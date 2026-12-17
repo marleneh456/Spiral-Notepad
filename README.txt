@@ -153,9 +153,9 @@ SELECTED ITEM CUT / DELETE UPDATE
 COPY AND PASTE SELECTED CELLS AND TABLES
 - Use Insert table > Edit table > Select to select a cell, row, column or whole table.
 - Press Ctrl+C (Command+C on Mac) or tap Copy in the selection toolbar. The original remains unchanged.
-- Tap a destination cell and press Ctrl+V / Command+V, use the native Paste command when supported, or choose Insert > Paste copied or cut item. A group of copied cells needs enough destination rows and columns. Confirm before replacing nonempty cells.
+- Tap a destination cell and press Ctrl+V / Command+V, use the native Paste command when supported, or choose Insert > Paste copied or cut item. The table automatically adds any rows or columns needed for the copied group. Confirm before replacing nonempty cells.
 - For a whole table, tap a blank paragraph and paste. The entire table design is retained.
-- Cell copies include rich text and explicit cell-level formatting. The destination table structure and overall theme remain unchanged.
+- Cell copies include rich text and explicit cell-level formatting. The destination table keeps its overall theme and existing cells; it expands only as needed.
 - If a browser strips rich clipboard data or blocks system clipboard access, use the selection toolbar Copy and Paste copied or cut item. The app clipboard is stored locally in IndexedDB and is not synced.
 
 TABLE CLIPBOARD: CELLS, TABLES OR WORDS
@@ -164,9 +164,50 @@ Select cells using Insert table > Edit table > Select, or highlight table text d
 
 Use Ctrl+C / Ctrl+V (Windows), Command+C / Command+V (Mac), or native Copy / Paste on a phone. To explicitly choose words-only, tap Copy words in the selection bar. To explicitly choose structure, tap Copy cells / Copy table. If the phone strips rich clipboard data, the app may ask whether to use its matching locally copied table or paste words only. If system clipboard access is blocked, use Insert > Paste copied or cut item. The app clipboard is local to the device.
 
-For cells, tap the first destination cell; the destination table must have sufficient rows and columns. If you paste into a blank paragraph outside a table, the copied cells form a new table. Whole tables are inserted as independent tables without removing existing content. Confirm before replacing populated destination cells. Original highlighter colors are retained.
+For cells, tap the first destination cell; the destination table automatically grows to fit the copied cells. If you paste into a blank paragraph outside a table, the copied cells form a new table. Whole tables are inserted as independent tables without removing existing content. Confirm before replacing populated destination cells. Original highlighter colors are retained.
 
 DEPLOYMENT: Replace index.html, script.js and style.css in the existing public GitHub Pages repository. No database migration or new GitHub token is needed for this change. The ZIP includes all site files.
 
 TEXT STYLE SHORTCUTS AND TABLE SELECTION
 Select ordinary words, a table cell, multiple cells (including nonadjacent cells), a row, a column, or the whole table. Use the Text style buttons or Ctrl/Command+B (bold), Ctrl/Command+I (italic), Ctrl/Command+U (underline), Ctrl/Command+Shift+X (strikethrough). Ctrl/Command+Shift+L/E/R changes alignment; Ctrl/Command+Shift+7/8 selects numbered/bulleted lists. Touch devices can use the same toolbar; native format events are handled where supported by the browser. Existing highlights and other formatting are retained when toggling an individual style. Select the desired cells before applying size, font, text color or highlighter. Clear formatting intentionally removes formatting. The header uses whole-title text styling; alignment and lists apply to the paper and tables, not the single-line title. No storage schema or synchronization setup changes are required.
+
+
+AUTOMATIC TABLE EXPANSION ON PASTE
+- Select a row, column or a group of cells and copy it. Click or tap the top-left destination cell, then paste using the keyboard, device paste menu, or Insert > Paste copied or cut item.
+- If the copied cells extend below or to the right of the table, the missing rows and columns are created automatically, including when both dimensions need to grow. Existing content outside the pasted cells is not replaced.
+- If the copied group overlaps populated cells, confirm the replacement before the table grows; cancelling leaves it unchanged. To append without overwriting, start in an empty destination cell.
+- The table uses its existing theme and the pasted cells retain their copied design and rich text, including highlighter colors. Whole-table paste and words-only paste work as before.
+- No storage migration is required. Replace index.html and script.js in the existing GitHub Pages repository. The changed script URL ensures browsers request the new version.
+
+
+EMPTY TABLE CELL SELECTION
+- Click or tap an empty cell to select it; use Shift-click or Ctrl/Command-click to select groups, including empty cells. Drag across blank cells with a mouse to select a rectangle.
+- Copy cells preserves their existing borders, shading and text styles. Use Ctrl/Command+C or the selection toolbar, then paste normally or use Insert > Paste copied or cut item if the phone clipboard does not retain table information.
+- Type immediately in a single selected blank cell to edit it normally. Select populated cells as before.
+- Delete/Backspace or the Delete cell button removes an all-empty cell selection after confirmation. Cells to the right shift left, and completely empty rows with no cells left are removed. Filled or mixed selections retain the previous clear-contents behavior. Cut continues to clear contents instead of removing cells.
+- Automatic expansion on paste, highlighter colors, storage and device sync remain in place. Replace index.html and script.js in the same GitHub Pages repository.
+
+
+COPY AND INSERT COMPLETE ROWS OR COLUMNS
+- Click/tap a source cell. Open Insert table > Edit table > Select > Row or Column, then use Copy row/column or Ctrl+C / Command+C. To select several complete rows or columns on desktop, choose Row/Column first, then Shift-click another row/column (or Ctrl/Command-click to toggle separate rows/columns). For multiple rows or columns on a phone or laptop, choose Rows… or Columns… in the same Select menu, then choose the count and direction. Complete highlighted row/column groups are also recognized.
+- Click or tap a cell in the same table or a different table. Paste using Ctrl+V / Command+V, phone Paste, or Insert > Paste copied or cut item.
+- Copied rows are inserted directly BELOW the destination row. Copied columns are inserted directly to the RIGHT of the destination column. Original content is shifted, not overwritten. Missing rows/columns are added to fit the copy; pasted blank cells, rich text, borders and shading are retained.
+- Copies of ordinary cell selections still paste into destination cells and expand as needed, with the existing overwrite confirmation. Whole-table paste and cut retain the previous behavior. No sync setup or storage migration required.
+- Replace index.html and script.js in the existing GitHub Pages repository.
+
+
+NATIVE TABLE ROW/COLUMN COPY AND PASTE
+- Choose Row/Rows or Column/Columns in the table Select menu. On Windows use Ctrl+C, then click a destination cell and Ctrl+V. On Mac use Command+C / Command+V. Copying and immediately pasting without choosing a different cell inserts after the final selected row or column.
+- On a phone, after selecting rows/columns, long-press a selected cell and choose the phone's native Copy command when it appears. Tap another cell, long-press for the native Paste command, and paste. A normal short tap leaves selection mode and allows editing.
+- The app stores the row/column type in its structured clipboard. Inserting rows below or columns to the right keeps existing contents, borders, formatting and highlights. If a phone shares only plain text, the app may ask whether to insert the matching copied cells with formatting or paste words only.
+- Some mobile browsers may suppress native clipboard menus or rich clipboard data. The existing Copy row/column and Insert > Paste copied or cut item buttons remain a fallback; no browser clipboard permissions or live phone behavior can be guaranteed.
+- Replace index.html and script.js in your existing GitHub Pages repository.
+
+
+COPY A CELL AND ADD IT AS A ROW OR COLUMN
+- Select a single cell (Insert table > Edit table > Select > Cell, or highlight all its words; click/tap a blank cell), a group of cells, or complete rows/columns. Mouse dragging across cells selects filled and empty cells together.
+- Use Ctrl+C / Ctrl+V on Windows, Command+C / Command+V on Mac, or the native Copy/Paste menus on a phone. Click/tap a destination cell before pasting, or duplicate at the current selection.
+- A complete copied row or column is added below or to the right, automatically. For an individual cell or a partial cell group, Paste opens a choice: Add as new row(s) below, Add as new column(s) to the right, Paste into existing cells, or Cancel.
+- New rows align the copy with the destination column; new columns align it with the destination row. Other cells in the new row/column are empty. The existing cells and their formatting remain in place. Paste into existing cells retains the previous overwrite confirmation.
+- The native clipboard may be limited by a phone browser. The existing Copy cells and Paste copied or cut item tools use the same insertion choice and remain a fallback.
+- Copy the selection again after installing the update so that the new clipboard format is used. Replace index.html and script.js in the same GitHub Pages repository.
