@@ -395,7 +395,3 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
     hyphens: none;
   }
 }
-/* Storage Manager: same notebook palette, with wrapping mobile controls. */
-#storageDialog .dialog-actions { flex-wrap:wrap; justify-content:flex-start; }
-#storageDialog .dialog-actions button { flex:1 1 130px; min-height:42px; }
-#storageDialog p { line-height:1.45; overflow-wrap:anywhere; }
