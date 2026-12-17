@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=back-to-top-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=back-to-top-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=back-to-top-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=clipboard-image-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -80,6 +80,8 @@
       </section>
       <section class="tool-section"><h3>Insert</h3>
         <button class="wide" type="button" id="addImage" aria-describedby="imageLimitWarning"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg> Add image</button>
+        <button class="wide" type="button" id="pasteImage" aria-describedby="pasteImageHint"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="m7 19 4-4 3 3 3-4"/></svg> Paste image</button>
+        <p class="indent-hint" id="pasteImageHint">Copy an image, then paste on the paper (Ctrl+V, Command+V or touch Paste), or use Paste image.</p>
         <div class="image-limit-warning" id="imageLimitWarning">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10.3 4.5 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3v1"/></svg>
           <div><strong>Maximum image size: 10 MiB</strong><span>Per image. You can reduce large still images before inserting. Display size alone does not reduce storage usage.</span></div>

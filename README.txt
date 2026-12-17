@@ -131,3 +131,12 @@ BACK TO TOP
 - A floating Back to top button appears at the bottom-right once you scroll down 240 pixels. Tap or click to return to the top; reduced-motion settings skip the animation.
 - This is a view-only control outside the notebook. It leaves saved highlights, text formatting, current page, tabs, and storage unchanged. Mouse/touch activation preserves the editor text selection for further formatting.
 - No new storage or GitHub configuration is needed.
+
+
+PASTE IMAGE UPDATE
+- Copy an actual image, click or tap the notebook paper and press Ctrl+V (Windows), Command+V (Mac), or use the phone Paste menu. The image size and alignment dialog opens. Confirm Insert image.
+- Alternatively use Notebook tools > Insert > Paste image. The browser may request clipboard permission; if unsupported, use the normal paste command.
+- Images are embedded locally and saved/synced by the existing storage system. The 10 MiB per-image limit remains.
+- With text selected, the image is inserted after the selected paragraph (or table) without replacing selected words or their formatting. A caret inserts at its position. Plain-text paste is unchanged.
+- Some sites supply only an address or block retrieval. Copy the actual image or paste a screenshot. GIF animation is preserved only if the clipboard provides the original GIF.
+- No new repository or token required.

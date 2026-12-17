@@ -541,7 +541,7 @@ function command(name, value = null) {
 }
 document.addEventListener('selectionchange', () => { capture(); updateTools(); });
 notes.addEventListener('input', changed);
-notes.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
+notes.addEventListener('paste', handleNotebookPaste);
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
 heading.addEventListener('input', () => { save(); if(heading.selectionEnd===heading.value.length && headingViewport.scrollWidth>headingViewport.clientWidth) headingViewport.scrollLeft=headingViewport.scrollWidth; });
 heading.addEventListener('focus',updateTools);
@@ -1537,15 +1537,85 @@ $('customImageWidth').addEventListener('input',refreshImageDialog);
 $('cancelImageSize').addEventListener('click',()=>imageDialog.close());
 imageDialog.addEventListener('close',()=>{imageDraft=null; imageBusy=false; imagePreview.removeAttribute('src');});
 $('addImage').addEventListener('click',()=>{capture();imageTarget={sheet:activeSheet(),range:inNotes(savedRange)?savedRange.cloneRange():null};imageFile.value='';imageFile.click();});
+// Clipboard images use the same size and alignment workflow as uploads.
+const clipboardImageType = /^image\/(png|jpeg|gif|webp|bmp|avif)$/i;
+let clipboardImagePending = false;
+function pasteImageTarget(){
+  capture();const range=inNotes(savedRange)?savedRange.cloneRange():null;
+  return {sheet:activeSheet(),range,fromClipboard:true,selectedText:range&&!range.collapsed?range.toString():''};
+}
+function clipboardImageSource(html){
+  if(!html)return null;
+  const t=document.createElement('template');t.innerHTML=html;
+  const img=t.content.querySelector('img[src]');
+  return img?{src:img.getAttribute('src'),alt:img.getAttribute('alt')||'Pasted image'}:null;
+}
+async function prepareNotebookImage(file,target,alt='Pasted image'){
+  if(!clipboardImageType.test(file.type))throw Error('Use a PNG, JPEG, GIF, WebP, BMP or AVIF image.');
+  if(target.fromClipboard&&file.size>40*1024*1024)throw Error('This image is too large to open. Choose a smaller image.');
+  const src=await readImage(file);if(!validImage(src))throw Error('Unsupported image data.');
+  const probe=new Image();probe.src=src;await probe.decode();
+  if(activeSheet()!==target.sheet)throw Error('The active page changed. Please paste or choose the image again.');
+  if(document.querySelector('dialog[open]'))throw Error('Close the open dialog and try again.');
+  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50);
+}
+async function prepareClipboardImage(file,source,target){
+  if(clipboardImagePending||imageDialog.open)return;
+  clipboardImagePending=true;
+  try{
+    if(!file&&source){
+      if(validImage(source.src)){
+        if(sourceBytes(source.src)>40*1024*1024)throw Error('The copied image is too large.');
+        file=await (await fetch(source.src)).blob();
+      }else{
+        let url;try{url=new URL(source.src,location.href);}catch{throw Error('Invalid copied image address.');}
+        if(url.protocol!=='https:')throw Error('Copy the actual image, not its link.');
+        const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);
+        try{
+          const res=await fetch(url.href,{mode:'cors',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
+          if(!res.ok||!clipboardImageType.test(res.headers.get('content-type')?.split(';')[0]||''))throw Error('Image unavailable');
+          if(Number(res.headers.get('content-length'))>40*1024*1024)throw Error('Image too large');
+          file=await res.blob();
+        }catch{throw Error('This site blocks image retrieval. Open the image and choose Copy Image (not Copy Link), then paste again. You can also paste a screenshot.');}
+        finally{clearTimeout(timer);}
+      }
+    }
+    if(!file)throw Error('No image found. Copy the actual image, not its link.');
+    await prepareNotebookImage(file,target,source?.alt||'Pasted image');
+  }catch(err){alert(err.message||'Unable to paste that image.');}
+  finally{clipboardImagePending=false;}
+}
+function handleNotebookPaste(e){
+  const data=e.clipboardData;if(!data)return;
+  e.preventDefault();
+  const files=[...Array.from(data.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean),...Array.from(data.files||[]).filter(f=>f.type.startsWith('image/'))];
+  const file=files.find(f=>clipboardImageType.test(f.type))||files[0];
+  const source=clipboardImageSource(data.getData('text/html'));
+  if(file||source){void prepareClipboardImage(file,source,pasteImageTarget());return;}
+  const text=data.getData('text/plain');if(text)document.execCommand('insertText',false,text);
+}
+$('pasteImage').addEventListener('click',async()=>{
+  if(clipboardImagePending||imageDialog.open)return;
+  const target=pasteImageTarget();
+  const fallback=()=>{
+    if(activeSheet()===target.sheet){savedRange=inNotes(target.range)?target.range:null;restoreSelection();}
+    alert('Copy an actual image first. Then click or tap the notebook and use Ctrl+V, Command+V, or the phone Paste menu.');
+  };
+  if(!navigator.clipboard?.read){fallback();return;}
+  let entries;clipboardImagePending=true;
+  try{entries=await navigator.clipboard.read();}
+  catch{fallback();return;}
+  finally{clipboardImagePending=false;}
+  try{
+    for(const item of entries){const type=item.types.find(t=>clipboardImageType.test(t));if(type){await prepareClipboardImage(await item.getType(type),null,target);return;}}
+    for(const item of entries){if(item.types.includes('text/html')){const src=clipboardImageSource(await (await item.getType('text/html')).text());if(src){await prepareClipboardImage(null,src,target);return;}}}
+    fallback();
+  }catch{fallback();}
+});
 imageFile.addEventListener('change',async()=>{
   const file=imageFile.files[0],target=imageTarget;if(!file||!target)return;
-  if(!/^image\/(png|jpeg|gif|webp|bmp|avif)$/i.test(file.type)){alert('Choose a PNG, JPEG, GIF, WebP, BMP or AVIF image.');return;}
-  try{
-    const src=await readImage(file); if(!validImage(src))throw Error('Unsupported image');
-    const probe=new Image();probe.src=src;await probe.decode();
-    if(activeSheet()!==target.sheet){alert('The active page changed. Please choose the image again.');return;}
-    openImageSize({mode:'insert',...target,src,bytes:file.size,alt:file.name.replace(/\.[^.]+$/,''),pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50);
-  }catch{alert('Unable to open that image. Please try another file.');}
+  try{await prepareNotebookImage(file,target,file.name.replace(/\.[^.]+$/,''));}
+  catch(err){alert(err.message||'Unable to open that image.');}
 });
 $('compressImage').addEventListener('click',async()=>{
   const draft=imageDraft;if(!draft||imageBusy||!/^data:image\/(?:jpeg|png|bmp);/i.test(draft.src))return;
@@ -1578,7 +1648,21 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   savedRange=inNotes(d.range)?d.range:null;imageDialog.close();selectImage(null);
   const img=document.createElement('img');img.src=d.src;img.alt=d.alt;img.draggable=false;
   if(w!==null)img.style.width=w+'%';setImageAlignment(img,chosenImageAlignment);
-  command('insertHTML',`<div>${img.outerHTML}</div><div><br></div>`);
+  if(d.fromClipboard&&d.selectedText&&inNotes(d.range)&&d.range.toString()===d.selectedText){
+    // Do not replace highlighted words. Insert after the containing paragraph/table.
+    const keep=d.range.cloneRange();
+    let block=keep.endContainer===notes?null:keep.endContainer;
+    while(block&&block.parentNode!==notes)block=block.parentNode;
+    const imageBlock=document.createElement('div');imageBlock.append(img);
+    const blank=document.createElement('div');blank.append(document.createElement('br'));
+    if(block&&block.parentNode===notes)block.after(imageBlock,blank);
+    else if(keep.endContainer===notes){notes.insertBefore(imageBlock,notes.childNodes[keep.endOffset]||null);imageBlock.after(blank);}
+    else notes.append(imageBlock,blank);
+    notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(keep);savedRange=keep.cloneRange();changed();
+  }else{
+    if(d.fromClipboard&&inNotes(savedRange))savedRange.collapse(false);
+    command('insertHTML',`<div>${img.outerHTML}</div><div><br></div>`);
+  }
   if(saveWorker)await saveWorker;
   if(unsavedSubject)alert('The image was inserted, but browser storage is full, unavailable, or changed elsewhere. Download this page before closing the notebook.');
 });
