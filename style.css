@@ -472,3 +472,8 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #selectionActions { flex-wrap:wrap; justify-content:center; }
 #selectionActions[hidden] { display:none; }
 @media(max-width:420px){#selectionActions #selectionActionLabel{flex:1 0 100%;text-align:center;}#selectionActions button{min-width:44px; padding:6px 10px;}}
+
+/* Separate structural and plain-text clipboard actions. */
+#selectionActions button[hidden] { display:none!important; }
+#selectionActions #copySelection { background:#dcebf5; }
+#selectionActions #copyWordsSelection { background:#f0f3f5; }

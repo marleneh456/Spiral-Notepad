@@ -157,3 +157,16 @@ COPY AND PASTE SELECTED CELLS AND TABLES
 - For a whole table, tap a blank paragraph and paste. The entire table design is retained.
 - Cell copies include rich text and explicit cell-level formatting. The destination table structure and overall theme remain unchanged.
 - If a browser strips rich clipboard data or blocks system clipboard access, use the selection toolbar Copy and Paste copied or cut item. The app clipboard is stored locally in IndexedDB and is not synced.
+
+TABLE CLIPBOARD: CELLS, TABLES OR WORDS
+---------------------------------------
+Select cells using Insert table > Edit table > Select, or highlight table text directly with a mouse or the phone selection handles. A selection bar offers Copy cells (or Copy table) and Copy words. Structural copy keeps the table or cell contents and formatting, while Copy words copies only text. A partial word selection uses text copy by default; a full-cell or multi-cell highlight uses structural copy.
+
+Use Ctrl+C / Ctrl+V (Windows), Command+C / Command+V (Mac), or native Copy / Paste on a phone. To explicitly choose words-only, tap Copy words in the selection bar. To explicitly choose structure, tap Copy cells / Copy table. If the phone strips rich clipboard data, the app may ask whether to use its matching locally copied table or paste words only. If system clipboard access is blocked, use Insert > Paste copied or cut item. The app clipboard is local to the device.
+
+For cells, tap the first destination cell; the destination table must have sufficient rows and columns. If you paste into a blank paragraph outside a table, the copied cells form a new table. Whole tables are inserted as independent tables without removing existing content. Confirm before replacing populated destination cells. Original highlighter colors are retained.
+
+DEPLOYMENT: Replace index.html, script.js and style.css in the existing public GitHub Pages repository. No database migration or new GitHub token is needed for this change. The ZIP includes all site files.
+
+TEXT STYLE SHORTCUTS AND TABLE SELECTION
+Select ordinary words, a table cell, multiple cells (including nonadjacent cells), a row, a column, or the whole table. Use the Text style buttons or Ctrl/Command+B (bold), Ctrl/Command+I (italic), Ctrl/Command+U (underline), Ctrl/Command+Shift+X (strikethrough). Ctrl/Command+Shift+L/E/R changes alignment; Ctrl/Command+Shift+7/8 selects numbered/bulleted lists. Touch devices can use the same toolbar; native format events are handled where supported by the browser. Existing highlights and other formatting are retained when toggling an individual style. Select the desired cells before applying size, font, text color or highlighter. Clear formatting intentionally removes formatting. The header uses whole-title text styling; alignment and lists apply to the paper and tables, not the single-line title. No storage schema or synchronization setup changes are required.
