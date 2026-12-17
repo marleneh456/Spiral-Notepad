@@ -395,3 +395,15 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
     hyphens: none;
   }
 }
+
+/* Keep prose on the notebook's fixed 32px ruling. Mixed inline font metrics
+   (including bold, links, and highlighted runs) must not enlarge the line box.
+   The enclosing paragraph/list/root supplies the full-height line strut.
+   Keep tables and image-only wrappers on their existing layout paths. */
+#notes :is(p,div,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,[data-text-alignment]):not(table *):not(div:has(> img:only-child)) {
+  line-height: var(--row) !important;
+}
+#notes :is(span,b,strong,i,em,s,strike,del,u,a,font):not([data-text-alignment]):not(table *) {
+  line-height: 0 !important;
+  vertical-align: baseline;
+}
