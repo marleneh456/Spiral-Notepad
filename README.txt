@@ -140,3 +140,20 @@ PASTE IMAGE UPDATE
 - With text selected, the image is inserted after the selected paragraph (or table) without replacing selected words or their formatting. A caret inserts at its position. Plain-text paste is unchanged.
 - Some sites supply only an address or block retrieval. Copy the actual image or paste a screenshot. GIF animation is preserved only if the clipboard provides the original GIF.
 - No new repository or token required.
+
+
+SELECTED ITEM CUT / DELETE UPDATE
+- Tap or click an image to select it. Use Backspace/Delete, Ctrl+X (Command+X), or the floating Cut/Delete buttons.
+- For tables, tap a cell and open Insert table > Edit table > Select > Table / Cell / Row / Column. Use the same shortcuts or buttons. Selecting the whole table removes it; selecting individual cells clears their contents while retaining table structure and cell design.
+- Cut retains an app-local clipboard; use Insert > Paste cut item on the destination page (tap a destination table cell for cut cells). It also attempts to write the system clipboard; browser permissions and clipboard format support vary.
+- Cut items are saved to IndexedDB when available and are not synchronized to GitHub. If shared clipboard storage fails, the item is kept in the current window until it closes.
+- Pasting cut images/tables uses their original saved formatting and a paragraph boundary; pasting cut cells preserves the destination table design and asks before replacing nonempty destination contents.
+- Unselected text and applied highlight colors are not modified. The existing Paste image and Copy/Paste/Duplicate table tools remain.
+
+COPY AND PASTE SELECTED CELLS AND TABLES
+- Use Insert table > Edit table > Select to select a cell, row, column or whole table.
+- Press Ctrl+C (Command+C on Mac) or tap Copy in the selection toolbar. The original remains unchanged.
+- Tap a destination cell and press Ctrl+V / Command+V, use the native Paste command when supported, or choose Insert > Paste copied or cut item. A group of copied cells needs enough destination rows and columns. Confirm before replacing nonempty cells.
+- For a whole table, tap a blank paragraph and paste. The entire table design is retained.
+- Cell copies include rich text and explicit cell-level formatting. The destination table structure and overall theme remain unchanged.
+- If a browser strips rich clipboard data or blocks system clipboard access, use the selection toolbar Copy and Paste copied or cut item. The app clipboard is stored locally in IndexedDB and is not synced.

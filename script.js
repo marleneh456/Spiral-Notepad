@@ -917,6 +917,7 @@ function currentCell() {
 function clearTableSelection() {
   for (const cell of selectedCells) cell.classList.remove('table-selected');
   selectedCells = []; selectedKind = ''; cellAnchor = null;
+  refreshSelectionActions();
 }
 function rectangularCells(a,b) {
   if(!a || !b || a.closest('table')!==b.closest('table'))return b?[b]:[];
@@ -933,6 +934,7 @@ function nativeCellSelection(cell) {
 function markCells(cells,anchor,kind='cells') {
   clearTableSelection();selectedCells=[...new Set(cells)];selectedKind=kind;cellAnchor=anchor;
   for(const c of selectedCells)c.classList.add('table-selected');
+  refreshSelectionActions();
 }
 function focusCell(cell) {
   if (!cell || !notes.contains(cell)) return;
@@ -1163,22 +1165,11 @@ $('tableQuantityForm').addEventListener('submit',e=>{
 });
 // Copy only the app's safe persistent HTML, not transient selection styling.
 // Clipboard is shared across windows on this browser, not across devices.
-$('copyTable').addEventListener('click', async()=>{
+$('copyTable').addEventListener('click',()=>{
   const cell=tableMenuCell&&notes.contains(tableMenuCell)?tableMenuCell:currentCell();
   const table=cell?.closest('table');
-  if(!table||clipboardWriting)return;
-  const html=cleanHTML(table.outerHTML);
-  if(!html)return;
-  ++clipboardRequest; clipboardWriting=true; copiedTableHTML=html;
-  $('copyTable').disabled=true; refreshPasteButton();
-  try{
-    await store.writeTableClipboard(html);clipboardLocalOnly=false;
-    clipboardStatus.textContent='Table copied, including its design. Paste it on any page or notepad on this device.';
-  }catch{
-    clipboardLocalOnly=true;
-    clipboardStatus.textContent='Table copied in this window only. Shared clipboard storage is unavailable.';
-  }finally{
-    clipboardWriting=false;refreshPasteButton();$('copyTable').disabled=!tableMenuCell||!notes.contains(tableMenuCell);positionTableMenu();
+  if(table&&copySelected(null,{kind:'table',node:table})){
+    clipboardStatus.textContent='Table copied, including its design. Paste on any page or notepad on this device.';
   }
 });
 function tableBlankLine(){const div=document.createElement('div');div.append(document.createElement('br'));return div;}
@@ -1228,7 +1219,7 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
   if(action.startsWith('select-')) {
     selectedKind=action.slice(7);
     selectedCells=selectedKind==='cell'?[cell]:selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
-    focusCell(cell);cellAnchor=cell;for(const c of selectedCells)c.classList.add('table-selected');return;
+    selectImage(null);focusCell(cell);cellAnchor=cell;for(const c of selectedCells)c.classList.add('table-selected');refreshSelectionActions();return;
   }
   if(action==='duplicate-table'){duplicateWholeTable(table);return;}
   const {total,max}=quantityBounds(action,cell,direction);
@@ -1264,15 +1255,8 @@ for(const b of tableMenu.querySelectorAll('[data-table-action]'))b.addEventListe
   const action=b.dataset.tableAction,cell=tableMenuCell&&notes.contains(tableMenuCell)?tableMenuCell:currentCell();
   if(quantityActions.has(action)&&cell)openQuantity(action,cell);else tableAction(action,1,cell);
 });
-notes.addEventListener('copy',e=>{
-  if(!selectedCells.length)return;
-  const groups=new Map();for(const c of selectedCells){const r=c.parentElement;if(!groups.has(r))groups.set(r,[]);groups.get(r).push(c.innerText);}
-  e.clipboardData.setData('text/plain',[...groups.values()].map(r=>r.join('\t')).join('\n'));e.preventDefault();
-});
 notes.addEventListener('keydown',e=>{
-  if(!selectedCells.length)return;
-  if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();for(const c of selectedCells)c.innerHTML='<br>';clearTableSelection();changed();}
-  else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key!=='Shift'&&e.key!=='Control')clearTableSelection();
+  if(selectedCells.length&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key!=='Shift'&&e.key!=='Control')clearTableSelection();
 });
 notes.addEventListener('input',clearTableSelection);
 // Tab controls and keyboard navigation.
@@ -1485,8 +1469,9 @@ function selectImage(img){
   selectedImage=img&&notes.contains(img)?img:null;
   if(selectedImage)selectedImage.classList.add('image-selected');
   $('resizeImage').disabled=!selectedImage;
+  refreshSelectionActions();
 }
-notes.addEventListener('click',e=>selectImage(e.target.tagName==='IMG'?e.target:null));
+notes.addEventListener('click',e=>{if(e.target.tagName==='IMG')selectNotebookImage(e.target);else selectImage(null);});
 notes.addEventListener('input',()=>{if(selectedImage&&!notes.contains(selectedImage))selectImage(null);});
 heading.addEventListener('focus',()=>selectImage(null));
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!imageDialog.open)selectImage(null);});
@@ -1588,6 +1573,7 @@ async function prepareClipboardImage(file,source,target){
 function handleNotebookPaste(e){
   const data=e.clipboardData;if(!data)return;
   e.preventDefault();
+  const cutPayload=parseCutHTML(data.getData('text/html'));if(cutPayload){capture();pasteCutPayload(cutPayload,savedRange);return;}
   const files=[...Array.from(data.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean),...Array.from(data.files||[]).filter(f=>f.type.startsWith('image/'))];
   const file=files.find(f=>clipboardImageType.test(f.type))||files[0];
   const source=clipboardImageSource(data.getData('text/html'));
@@ -2314,6 +2300,202 @@ highlightDialog.addEventListener('close',()=>{highlightContext=null;});
 const workspace=document.querySelector('.workspace');
 workspace.inert=true;
 status.textContent='Opening notebook storage…';
+// Explicit object selection actions. Keep these separate from ordinary text selection.
+let cutItem = null, cutClipboardRevision = 0, cutWrite = Promise.resolve(), cutMemoryOnly = false;
+const selectionActions = $('selectionActions');
+function objectSelection(){
+  if(selectedImage && notes.contains(selectedImage))return {kind:'image',node:selectedImage};
+  const cells=selectedCells.filter(c=>notes.contains(c));
+  if(!cells.length)return null;
+  const table=cells[0].closest('table');
+  return selectedKind==='table'?{kind:'table',node:table}:{kind:'cells',cells,node:table};
+}
+function refreshSelectionActions(){
+  const item=objectSelection();
+  selectionActions.hidden=!item;
+  $('selectionActionLabel').textContent=!item?'':item.kind==='image'?'Image selected':item.kind==='table'?'Table selected':`${item.cells.length} cell${item.cells.length===1?'':'s'} selected`;
+}
+function selectNotebookImage(img){
+  clearTableSelection();closeTableMenu();selectImage(img);
+  notes.focus({preventScroll:true});const r=document.createRange();r.selectNode(img);
+  const s=window.getSelection();s.removeAllRanges();s.addRange(r);savedRange=r.cloneRange();
+  refreshSelectionActions();
+}
+function encodeCut(item,copy=false){
+  if(item.kind==='image'||item.kind==='table')return {kind:item.kind,html:cleanHTML(item.node.outerHTML)};
+  const r0=Math.min(...item.cells.map(c=>c.parentElement.rowIndex)),c0=Math.min(...item.cells.map(c=>c.cellIndex));
+  return {kind:'cells',cells:item.cells.map(c=>({r:c.parentElement.rowIndex-r0,c:c.cellIndex-c0,html:cleanHTML(c.innerHTML),...(copy?{cellHTML:cleanHTML('<table><tbody><tr>'+c.outerHTML+'</tr></tbody></table>')}:{})}))};
+}
+function cutPlain(item){
+  if(item.kind==='image')return item.node.alt||'Image';
+  if(item.kind==='table')return Array.from(item.node.rows,r=>Array.from(r.cells,c=>c.innerText).join('\t')).join('\n');
+  const rows=new Map();for(const c of item.cells){const r=c.parentElement.rowIndex;if(!rows.has(r))rows.set(r,[]);rows.get(r).push(c);}
+  return [...rows.entries()].sort((a,b)=>a[0]-b[0]).map(([,cells])=>cells.sort((a,b)=>a.cellIndex-b.cellIndex).map(c=>c.innerText).join('\t')).join('\n');
+}
+function cutHTML(payload){
+  const wrapper=document.createElement('div');wrapper.dataset.spiralCut=payload.kind;
+  if(payload.kind==='cells'){
+    const table=document.createElement('table'), body=table.createTBody();
+    const rows=new Map();
+    for(const c of [...payload.cells].sort((a,b)=>a.r-b.r||a.c-b.c)){
+      if(!rows.has(c.r))rows.set(c.r,body.insertRow());
+      const el=rows.get(c.r).insertCell();el.dataset.spiralRow=c.r;el.dataset.spiralCol=c.c;
+      if(c.cellHTML){const t=document.createElement('template');t.innerHTML=cleanHTML(c.cellHTML);const source=t.content.querySelector('td,th');if(source){for(const a of source.attributes)el.setAttribute(a.name,a.value);el.dataset.spiralCellDesign='1';}}
+      el.innerHTML=c.html;
+    }
+    wrapper.append(table);
+  }else wrapper.innerHTML=payload.html;
+  return wrapper.outerHTML;
+}
+function parseCutHTML(html){
+  if(!html||!html.includes('data-spiral-cut'))return null;
+  const t=document.createElement('template');t.innerHTML=html;const wrapper=t.content.querySelector('[data-spiral-cut]');if(!wrapper)return null;
+  const kind=wrapper.dataset.spiralCut;
+  if(kind==='image'||kind==='table')return {kind,html:cleanHTML(wrapper.innerHTML)};
+  if(kind==='cells'){
+    // Also accept the old clipboard format (direct div children).
+    const table=wrapper.firstElementChild?.tagName==='TABLE'?wrapper.firstElementChild:null;
+    const elements=table?Array.from(table.rows).flatMap(r=>Array.from(r.cells)):[...wrapper.children];
+    const cells=elements.map(el=>({r:Number(el.dataset.spiralRow),c:Number(el.dataset.spiralCol),html:cleanHTML(el.innerHTML),...(el.dataset.spiralCellDesign==='1'?{cellHTML:cleanHTML('<table><tbody><tr>'+el.outerHTML+'</tr></tbody></table>')}:{})}));
+    if(cells.length&&cells.every(c=>Number.isInteger(c.r)&&Number.isInteger(c.c)&&c.r>=0&&c.c>=0&&c.r<1000&&c.c<1000))return {kind,cells};
+  }
+  return null;
+}
+function rememberCut(payload,operation='Cut'){
+  cutItem=payload;const revision=++cutClipboardRevision;cutMemoryOnly=false;
+  $('cutClipboardStatus').textContent=operation==='Copied'?'Copied item is ready to paste.':'Cut item is ready to paste.';
+  if(payload.kind==='table'){
+    ++clipboardRequest;copiedTableHTML=payload.html;clipboardLocalOnly=true;refreshPasteButton();
+  }
+  cutWrite=cutWrite.catch(()=>{}).then(async()=>{
+    try{
+      await store.writeCutClipboard(payload);
+      if(payload.kind==='table')await store.writeTableClipboard(payload.html);
+      if(revision===cutClipboardRevision&&payload.kind==='table'){clipboardLocalOnly=false;refreshPasteButton();}
+    }catch{if(revision===cutClipboardRevision){cutMemoryOnly=true;$('cutClipboardStatus').textContent='Clipboard item is available in this window only. Paste before closing.';}}
+  });
+}
+function removeSelectionItem(item){
+  if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
+  if(item.kind==='image'){
+    const img=item.node;if(!notes.contains(img))return false;
+    // Do not remove a wrapper if it contains any other text, table or image.
+    const parent=img.parentElement, onlyImage=parent!==notes&&parent.matches('div,p')&&parent.childNodes.length===1;
+    const r=document.createRange();selectImage(null);clearTableSelection();
+    if(onlyImage){parent.replaceChildren(document.createElement('br'));r.selectNodeContents(parent);r.collapse(true);}
+    else {r.setStartBefore(img);r.collapse(true);img.remove();if(parent.matches('td,th')&&!parent.childNodes.length)parent.append(document.createElement('br'));}
+    notes.focus({preventScroll:true});const s=window.getSelection();s.removeAllRanges();s.addRange(r);savedRange=r.cloneRange();activeCell=cellAt(r.startContainer);
+  }else if(item.kind==='table'){
+    if(!notes.contains(item.node))return false;
+    clearTableSelection();selectImage(null);removeWholeTable(item.node);
+  }else{
+    const cells=item.cells.filter(c=>notes.contains(c));if(!cells.length)return false;
+    clearTableSelection();selectImage(null);
+    for(const c of cells)c.replaceChildren(document.createElement('br'));
+    focusCell(cells[0]);
+  }
+  closeTableMenu();refreshSelectionActions();changed();return true;
+}
+function writeSelectionClipboard(item,payload,event){
+  const plain=cutPlain(item),html=cutHTML(payload);
+  if(event?.clipboardData){event.clipboardData.setData('text/plain',plain);event.clipboardData.setData('text/html',html);}
+  else if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+    try{navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([plain],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]).catch(()=>{});}catch{}
+  }
+}
+function copySelected(event=null,item=objectSelection()){
+  if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
+  const payload=encodeCut(item,true);
+  writeSelectionClipboard(item,payload,event);rememberCut(payload,'Copied');
+  return true;
+}
+function cutSelected(event=null){
+  const item=objectSelection();if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
+  const payload=encodeCut(item);writeSelectionClipboard(item,payload,event);
+  rememberCut(payload);return removeSelectionItem(item);
+}
+function pasteCutPayload(payload,range=savedRange){
+  if(!payload||!storageReady||syncApplying||externalChange||deletedHere)return false;
+  if(payload.kind==='cells'){
+    const cell=(inNotes(range)?cellAt(range.startContainer):null)||currentCell();if(!cell){alert('Tap a destination table cell before pasting copied or cut cells.');return false;}
+    const table=cell.closest('table'),r0=cell.parentElement.rowIndex,c0=cell.cellIndex;
+    const targets=payload.cells.map(c=>({cell:table.rows[r0+c.r]?.cells[c0+c.c],html:c.html,cellHTML:c.cellHTML}));
+    if(targets.some(t=>!t.cell)){alert('The destination table needs more rows or columns for these cells.');return false;}
+    if(targets.some(t=>t.cell.textContent.trim()||t.cell.querySelector('img,table'))&&!confirm('Replace the contents of the destination cells? Copied cell formatting will be applied; the table structure will be kept.'))return false;
+    clearTableSelection();selectImage(null);
+    for(const t of targets){
+      if(t.cellHTML){
+        const template=document.createElement('template');template.innerHTML=cleanHTML(t.cellHTML);
+        const source=template.content.querySelector('td,th');
+        if(source){
+          // Keep the destination cell tag and table structure, but copy safe explicit cell styling.
+          const keep=['data-font-size','data-cell-shade','data-cell-borders','style'];
+          for(const name of keep)t.cell.removeAttribute(name);
+          for(const a of source.attributes)t.cell.setAttribute(a.name,a.value);
+        }
+      }
+      t.cell.innerHTML=cleanHTML(t.html)||'<br>';
+    }
+    focusCell(cell);closeTableMenu();changed();return true;
+  }
+  const t=document.createElement('template');t.innerHTML=cleanHTML(payload.html);
+  const el=t.content.firstElementChild;if(!el||el.tagName!==(payload.kind==='table'?'TABLE':'IMG'))return false;
+  const r=inNotes(range)?range.cloneRange():null;
+  let anchor=r&&r.endContainer!==notes?r.endContainer:null;
+  while(anchor&&anchor.parentNode!==notes)anchor=anchor.parentNode;
+  const offset=r?.endContainer===notes?r.endOffset:null;
+  const block=payload.kind==='image'?document.createElement('div'):el;if(block!==el)block.append(el);
+  const blank=tableBlankLine();clearTableSelection();selectImage(null);closeTableMenu();
+  if(anchor&&anchor.parentNode===notes){
+    if(anchor.nodeType===1&&anchor.matches('div,p')&&!anchor.textContent.trim()&&!anchor.querySelector('img,table'))anchor.replaceWith(block,blank);
+    else anchor.after(block,blank);
+  }else if(offset!==null){notes.insertBefore(block,notes.childNodes[offset]||null);block.after(blank);}else notes.append(block,blank);
+  notes.focus({preventScroll:true});const nr=document.createRange();nr.selectNodeContents(blank);nr.collapse(true);const s=window.getSelection();s.removeAllRanges();s.addRange(nr);savedRange=nr.cloneRange();activeCell=null;
+  changed();block.scrollIntoView({block:'nearest',inline:'nearest'});return true;
+}
+$('pasteCutItem').addEventListener('click',async()=>{
+  capture();const sheet=activeSheet(),range=inNotes(savedRange)?savedRange.cloneRange():null;
+  await cutWrite;let payload=cutItem;
+  if(!cutMemoryOnly)try{payload=await store.readCutClipboard()||payload;}catch{}
+  if(activeSheet()!==sheet)return;
+  if(!payload){$('cutClipboardStatus').textContent='Copy or cut an image, table or cells first.';return;}
+  if(inNotes(range)){savedRange=range;restoreSelection();}
+  if(pasteCutPayload(payload,range))$('cutClipboardStatus').textContent='Clipboard item pasted.';
+});
+for(const b of selectionActions.querySelectorAll('button'))b.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)e.preventDefault();});
+$('copySelection').addEventListener('click',()=>copySelected());
+$('cutSelection').addEventListener('click',()=>cutSelected());
+$('deleteSelection').addEventListener('click',()=>removeSelectionItem(objectSelection()));
+$('cancelSelection').addEventListener('click',()=>{selectImage(null);clearTableSelection();const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))s.collapseToEnd();capture();});
+// Capture before the editor's regular text/indent handlers. Only explicit object
+// selections are affected, not ordinary highlighted text or a caret in a cell.
+notes.addEventListener('keydown',e=>{
+  if(e.isComposing||!objectSelection())return;
+  if(e.key==='Backspace'||e.key==='Delete'){
+    if(removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
+  }else if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='x'){
+    if(cutSelected()){e.preventDefault();e.stopImmediatePropagation();}
+  }else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+    selectImage(null);clearTableSelection();
+  }
+},true);
+notes.addEventListener('copy',e=>{if(objectSelection()&&copySelected(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
+notes.addEventListener('cut',e=>{if(objectSelection()&&cutSelected(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
+notes.addEventListener('beforeinput',e=>{
+  if(!objectSelection()||!e.cancelable||e.isComposing)return;
+  if(e.inputType==='deleteByCut'?cutSelected():['deleteContentBackward','deleteContentForward'].includes(e.inputType)&&removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+// Once normal text editing resumes, old object selection must not delete it.
+notes.addEventListener('input',()=>selectImage(null));
+notes.addEventListener('pointerdown',e=>{if(e.target.tagName!=='IMG')selectImage(null);},true);
+document.addEventListener('selectionchange',()=>{
+  const s=window.getSelection();if(s?.rangeCount&&inNotes(s.getRangeAt(0))&&!s.isCollapsed&&s.toString().length){
+    // A native word/phrase selection replaces an explicit object selection.
+    // Selecting a single image or choosing table cells has no selected text.
+    selectImage(null);clearTableSelection();
+  }
+});
+
 const bootReady=(async()=>{
   try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();changed();configureSubjects();window.addEventListener('resize',layout);if(window.ResizeObserver)new ResizeObserver(layout).observe(notebook);if(document.fonts)document.fonts.ready.then(layout);workspace.inert=false;}
   catch(err){storageFailure=err;status.textContent='Could not open notebook storage. Your previous data has not been intentionally removed. Reload or check browser storage permissions.';console.error(err);workspace.inert=false;heading.disabled=true;notes.contentEditable='false';document.querySelectorAll('.toolbox button,.page-navigation button').forEach(b=>b.disabled=true);}

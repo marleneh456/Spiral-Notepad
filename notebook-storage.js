@@ -80,5 +80,8 @@ window.notebookStorage = (() => {
       tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Clipboard write failed.'));
     }catch(e){reject(e);}
   });}
-  return {init,refresh,write,remove,replace,readTableClipboard,writeTableClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
+  const cutKey='@object-cut-clipboard-v1';
+  function readCutClipboard(){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readonly'),req=tx.objectStore('notebooks').get(cutKey);tx.oncomplete=()=>resolve(req.result||null);tx.onabort=()=>reject(tx.error||Error('Clipboard read failed.'));}catch(e){reject(e);}});}
+  function writeCutClipboard(payload){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readwrite');tx.objectStore('notebooks').put(payload,cutKey);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Clipboard write failed.'));}catch(e){reject(e);}});}
+  return {init,refresh,write,remove,replace,readTableClipboard,writeTableClipboard,readCutClipboard,writeCutClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
 })();

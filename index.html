@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=back-to-top-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=clipboard-image-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=selection-copy-2"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=selection-copy-2" defer></script><script src="script.js?v=selection-copy-2" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -87,6 +87,8 @@
           <div><strong>Maximum image size: 10 MiB</strong><span>Per image. You can reduce large still images before inserting. Display size alone does not reduce storage usage.</span></div>
         </div>
         <button class="wide" type="button" id="resizeImage" disabled><span class="tool-icon" aria-hidden="true">↔</span> Image size and alignment</button>
+        <button class="wide" type="button" id="pasteCutItem"><span class="tool-icon" aria-hidden="true">▤</span> Paste copied or cut item</button>
+        <p id="cutClipboardStatus" class="indent-hint" role="status" aria-live="polite">Copy or cut images, tables or selected cells to reuse them here.</p>
         <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
         <button class="wide" type="button" id="link"><span class="tool-icon">↗</span> Insert link</button>
         <button class="wide" type="button" id="table" aria-expanded="false" aria-controls="tableMenu"><span class="tool-icon">▦</span> Insert table <span class="table-chevron" aria-hidden="true">⌄</span></button>
@@ -289,5 +291,6 @@
     <div class="dialog-actions highlight-actions"><button type="button" id="cancelHighlight">Cancel</button><button type="button" id="removeHighlight">No highlight</button><button class="primary" type="submit" id="applyHighlight">Apply highlight</button></div>
   </form>
 </dialog>
+<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Ctrl+C or Command+C">Copy</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
 <button id="backToTop" type="button" aria-label="Back to top" title="Back to top" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg><span>Back to top</span></button>
 </body></html>
