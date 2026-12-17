@@ -2303,3 +2303,47 @@ $('storageManager').onclick=()=>{storageDialog.showModal();refreshStorageManager
 $('sm-persist').onclick=async()=>{try{const ok=await navigator.storage.persist();$('sm-status').textContent=ok?'Browser granted persistent storage.':'Browser did not grant persistent storage. Back up regularly.';await refreshStorageManager();}catch{$('sm-status').textContent='Persistent storage request is not available.';}};
 $('sm-retry').onclick=async()=>{await save();$('sm-status').textContent=unsavedSubject?'Changes remain unsaved. Download a backup before closing.':'Save completed.';await refreshStorageManager();};
 $('sm-backup').onclick=()=>{storageDialog.close();document.querySelector('.ds-open').click();$('ds-backup').click();};
+
+
+// Scroll the website, not the notebook contents. Never reload, save, or
+// re-render the editor here; applied marker colors and the selection stay intact.
+const backToTop = $('backToTop');
+let topSelection = null;
+function updateBackToTop() {
+  const y = window.scrollY || document.scrollingElement?.scrollTop || 0;
+  backToTop.hidden = y < 240;
+}
+window.addEventListener('scroll', updateBackToTop, {passive:true});
+window.addEventListener('resize', updateBackToTop, {passive:true});
+window.addEventListener('pageshow', updateBackToTop);
+backToTop.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  capture();
+  const sel = window.getSelection();
+  const range = sel?.rangeCount && inNotes(sel.getRangeAt(0)) ? sel.getRangeAt(0).cloneRange() : null;
+  topSelection = {sheet:activeSheet(), range, anchor:sel?.anchorNode, anchorOffset:sel?.anchorOffset,
+    focus:sel?.focusNode, focusOffset:sel?.focusOffset,
+    header:document.activeElement===heading ? [heading.selectionStart,heading.selectionEnd,heading.selectionDirection] : null};
+  // Do not focus the button or collapse the user's selected words on touch/mouse.
+  e.preventDefault();
+});
+backToTop.addEventListener('pointercancel', () => {topSelection=null;});
+backToTop.addEventListener('click', e => {
+  const previous = e.detail ? topSelection : null;
+  topSelection=null;
+  if(previous && previous.sheet===activeSheet()) {
+    if(inNotes(previous.range)) {
+      const sel=window.getSelection();
+      // Restore only if needed, retaining the original selection direction.
+      if(sel && (!sel.rangeCount || sel.anchorNode!==previous.anchor || sel.anchorOffset!==previous.anchorOffset || sel.focusNode!==previous.focus || sel.focusOffset!==previous.focusOffset)) {
+        try {sel.setBaseAndExtent(previous.anchor,previous.anchorOffset,previous.focus,previous.focusOffset);}
+        catch {sel.removeAllRanges();sel.addRange(previous.range);}
+      }
+      savedRange=previous.range.cloneRange();
+    } else if(previous.header) {
+      heading.setSelectionRange(...previous.header);
+    }
+  }
+  window.scrollTo({top:0,left:window.scrollX,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+});
+updateBackToTop();
