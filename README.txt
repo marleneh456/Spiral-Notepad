@@ -112,3 +112,8 @@ Version 37: Divider labels now follow the header of the current page in each div
 Duplicate table
 ---------------
 Click or tap any cell (or use Insert table > Edit table > Select > Table). Open Insert table > Edit table > Duplicate table. An independent copy is inserted directly below the original, including contents, empty cells, table design, and text formatting. The copy is automatically saved using the existing notebook storage.
+
+
+Copy and paste tables
+---------------------
+Select a cell, then Insert table > Edit table > Copy table. Go to the desired page or notepad, tap a blank paragraph (or select a paragraph or existing table), then Insert table > Paste table. The pasted copy is independent, and all supported formatting is retained. The table is placed at a blank paragraph or after the current paragraph/table; if there is no caret it is appended to the page. The app clipboard uses IndexedDB on this browser and is not synchronized to other devices. If that storage is unavailable, copying is limited to the current window. Duplicate table still inserts a copy directly below the original.

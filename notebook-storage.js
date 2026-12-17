@@ -66,5 +66,19 @@ window.notebookStorage = (() => {
       return new Map(next);
     });announce();
   }
-  return {init,refresh,write,remove,replace,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
+  // App-only clipboard. The key is deliberately outside isKey(), so it is
+  // never included in notebook backups, sync snapshots or subject listings.
+  const clipboardKey='@table-clipboard-v1';
+  function readTableClipboard(){return new Promise((resolve,reject)=>{
+    try{const tx=db.transaction('notebooks','readonly'),req=tx.objectStore('notebooks').get(clipboardKey);
+      tx.oncomplete=()=>resolve(typeof req.result==='string'?req.result:null);
+      tx.onabort=()=>reject(tx.error||Error('Clipboard read failed.'));
+    }catch(e){reject(e);}
+  });}
+  function writeTableClipboard(html){return new Promise((resolve,reject)=>{
+    try{const tx=db.transaction('notebooks','readwrite');tx.objectStore('notebooks').put(html,clipboardKey);
+      tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Clipboard write failed.'));
+    }catch(e){reject(e);}
+  });}
+  return {init,refresh,write,remove,replace,readTableClipboard,writeTableClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
 })();

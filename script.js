@@ -887,6 +887,24 @@ let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null;
 let tableInsertionRange = null, gridGesture = null, lastGridTouch = null;
 // Keep the chosen cell while the menu itself has focus (especially on touch).
 let tableMenuCell = null;
+let copiedTableHTML = null, clipboardLocalOnly = false, clipboardRequest = 0, clipboardWriting = false;
+const clipboardStatus = $('tableClipboardStatus');
+function refreshPasteButton(){ $('pasteTable').disabled = clipboardWriting || !copiedTableHTML; }
+async function loadTableClipboard(){
+  const request=++clipboardRequest;
+  if(clipboardWriting||clipboardLocalOnly){refreshPasteButton();return;}
+  $('pasteTable').disabled=true;
+  try{
+    const html=await store.readTableClipboard();
+    if(request!==clipboardRequest)return;
+    copiedTableHTML=html;
+    clipboardStatus.textContent=html?'A copied table is ready to paste.':'Copy a table to reuse it on another page.';
+  }catch{
+    if(request!==clipboardRequest)return;
+    clipboardStatus.textContent=copiedTableHTML?'A copied table is ready in this window.':'Table clipboard is unavailable until you copy a table.';
+  }
+  refreshPasteButton();
+}
 function cellAt(node) {
   const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
   return cell && notes.contains(cell) ? cell : null;
@@ -937,6 +955,8 @@ function resetCategories() {
 function updateTableMenu() {
   const inside = !!currentCell();
   $('editTable').disabled = !inside;
+  $('copyTable').disabled = !inside || clipboardWriting;
+  refreshPasteButton();
   $('customTable').disabled = inside;
   for (const b of tableGrid.children) b.disabled = inside;
   $('tableHint').textContent = inside ? 'Choose an edit for the current table cell.' : 'Click a cell in an existing table to edit it.';
@@ -1012,7 +1032,7 @@ tableButton.addEventListener('click',()=>{
   tableInsertionRange=inNotes(savedRange)?savedRange.cloneRange():null;
   previewGrid(0,0); resetCategories();
   updateTableMenu(); setExpanded($('editTable'),$('tableEditOptions'),!!activeCell);
-  tableMenu.hidden=false;tableButton.setAttribute('aria-expanded','true');positionTableMenu();
+  tableMenu.hidden=false;tableButton.setAttribute('aria-expanded','true');positionTableMenu();loadTableClipboard();
 });
 $('closeTableMenu').addEventListener('click',()=>{closeTableMenu();tableButton.focus({preventScroll:true});});
 $('customTable').addEventListener('click',()=>{closeTableMenu();openDialog('table');});
@@ -1139,6 +1159,48 @@ $('tableQuantityForm').addEventListener('submit',e=>{
   const {max}=quantityBounds(action,cell,direction);
   if(!Number.isInteger(n)||n<1||n>max){refreshQuantity();return;}
   quantityTarget=null;quantityDialog.close();tableAction(action,n,cell,direction);
+});
+// Copy only the app's safe persistent HTML, not transient selection styling.
+// Clipboard is shared across windows on this browser, not across devices.
+$('copyTable').addEventListener('click', async()=>{
+  const cell=tableMenuCell&&notes.contains(tableMenuCell)?tableMenuCell:currentCell();
+  const table=cell?.closest('table');
+  if(!table||clipboardWriting)return;
+  const html=cleanHTML(table.outerHTML);
+  if(!html)return;
+  ++clipboardRequest; clipboardWriting=true; copiedTableHTML=html;
+  $('copyTable').disabled=true; refreshPasteButton();
+  try{
+    await store.writeTableClipboard(html);clipboardLocalOnly=false;
+    clipboardStatus.textContent='Table copied, including its design. Paste it on any page or notepad on this device.';
+  }catch{
+    clipboardLocalOnly=true;
+    clipboardStatus.textContent='Table copied in this window only. Shared clipboard storage is unavailable.';
+  }finally{
+    clipboardWriting=false;refreshPasteButton();$('copyTable').disabled=!tableMenuCell||!notes.contains(tableMenuCell);positionTableMenu();
+  }
+});
+function tableBlankLine(){const div=document.createElement('div');div.append(document.createElement('br'));return div;}
+$('pasteTable').addEventListener('click',()=>{
+  if(!copiedTableHTML||clipboardWriting)return;
+  const template=document.createElement('template');template.innerHTML=cleanHTML(copiedTableHTML);
+  const copy=template.content.firstElementChild;
+  if(!copy||copy.tagName!=='TABLE'||!copy.rows.length)return;
+  const r=inNotes(tableInsertionRange)?tableInsertionRange.cloneRange():null;
+  const cell=tableMenuCell&&notes.contains(tableMenuCell)?tableMenuCell:null;
+  // Insert at a block boundary rather than inside another table, and never
+  // replace selected text or existing cells. Empty paragraphs are reused.
+  let anchor=cell?.closest('table') || (r?.startContainer===notes?null:r?.startContainer);
+  while(anchor&&anchor.parentNode!==notes)anchor=anchor.parentNode;
+  const offset=r?.startContainer===notes?r.startOffset:null;
+  clearTableSelection();closeTableMenu();selectImage(null);
+  const blank=tableBlankLine();
+  if(anchor&&anchor.parentNode===notes){
+    if(anchor.nodeType===1&&anchor.matches('div,p')&&!anchor.textContent.trim()&&!anchor.querySelector('img,table'))anchor.replaceWith(copy,blank);
+    else anchor.after(tableBlankLine(),copy,blank);
+  }else if(offset!==null){notes.insertBefore(copy,notes.childNodes[offset]||null);copy.after(blank);}
+  else {notes.append(copy,blank);}
+  focusCell(copy.rows[0]?.cells[0]);changed();copy.scrollIntoView({block:'nearest',inline:'nearest'});
 });
 // Copy the DOM, not the clipboard's plain text: all table theme metadata,
 // cell borders/shading and nested rich text remain independently editable.

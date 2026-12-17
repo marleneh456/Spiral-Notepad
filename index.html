@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=overflow-scroll-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=storage1" defer></script><script src="script.js?v=duplicate-table-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=overflow-scroll-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=table-clipboard-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -114,12 +114,15 @@
     <div class="table-submenu" id="table-select" hidden>
       <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button>
     </div>
+    <button type="button" id="copyTable" class="table-menu-item" title="Copy the entire table with its design">Copy table <span aria-hidden="true">⧉</span></button>
     <button type="button" id="duplicateTable" class="table-menu-item" data-table-action="duplicate-table" title="Copy the entire table below the original">Duplicate table <span aria-hidden="true">⧉</span></button>
     <button type="button" class="table-menu-item table-category" data-category="delete" aria-expanded="false" aria-controls="table-delete">Delete <span>›</span></button>
     <div class="table-submenu" id="table-delete" hidden>
       <button type="button" data-table-action="delete-table">Table</button><button type="button" data-table-action="delete-column">Column</button><button type="button" data-table-action="delete-row">Row</button>
     </div>
   </div>
+  <button type="button" id="pasteTable" class="table-menu-item" disabled title="Paste a copied table at the current paragraph or below the selected table">Paste table <span aria-hidden="true">▤</span></button>
+  <p id="tableClipboardStatus" class="table-hint" role="status" aria-live="polite"></p>
   <p id="tableHint" class="table-hint">Click a cell in an existing table to edit it.</p>
 </section>
 <dialog id="tableQuantityDialog" aria-labelledby="tableQuantityTitle">
