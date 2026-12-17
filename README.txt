@@ -1,3 +1,7 @@
+CURRENT UPDATE — EXPANDED STORAGE
+Notebook content now uses IndexedDB. On first launch, the app copies existing localStorage notebook subjects and deletion markers, then removes the matching old keys only after the database transaction commits and the values are verified. Close all older app windows before upgrading. Save or download unsaved pages before refreshing. See SYNC-SETUP.md for migration instructions.
+Images up to 12 MiB each; Markdown imports up to 64 MiB. Storage Manager shows browser estimates and permits requesting persistent storage. The GitHub sync limit is now 128 MiB serialized; backup and restore support up to 256 MiB serialized. Actual capacity and performance depend on the device and browser. Older release notes below describe previous versions, not current limits.
+
 SPIRAL NOTEPAD — Version 32
 
 1. Extract the ZIP. Open index.html in your browser. No internet, server, installation or external libraries are needed.
