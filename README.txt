@@ -107,3 +107,8 @@ Version 36 — Text highlighter
 Use Text highlighter under Text style. Highlight selected words on paper or in tables, all notes, the current table, the header, or the entire current page. Pick one of 15 preset colors or a custom color, then Apply highlight. No highlight removes the marker from the chosen scope without changing text color or cell shading. The single-line header supports whole-title highlighting only. Highlight colors are saved in the notebook and exported as inline HTML in Markdown; external viewers may ignore background colors.
 
 Version 37: Divider labels now follow the header of the current page in each divider, including later pages. Updates happen as you type, after Markdown import, and on reopening or switching pages. Empty headers remain blank on the paper and use the existing default divider label. No storage schema changes.
+
+
+Duplicate table
+---------------
+Click or tap any cell (or use Insert table > Edit table > Select > Table). Open Insert table > Edit table > Duplicate table. An independent copy is inserted directly below the original, including contents, empty cells, table design, and text formatting. The copy is automatically saved using the existing notebook storage.

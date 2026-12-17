@@ -885,6 +885,8 @@ $('clear').addEventListener('click', () => {
 const tableMenu = $('tableMenu'), tableButton = $('table'), tableGrid = $('tableGrid');
 let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null;
 let tableInsertionRange = null, gridGesture = null, lastGridTouch = null;
+// Keep the chosen cell while the menu itself has focus (especially on touch).
+let tableMenuCell = null;
 function cellAt(node) {
   const cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td,th');
   return cell && notes.contains(cell) ? cell : null;
@@ -940,7 +942,7 @@ function updateTableMenu() {
   $('tableHint').textContent = inside ? 'Choose an edit for the current table cell.' : 'Click a cell in an existing table to edit it.';
   if (!inside) { setExpanded($('editTable'),$('tableEditOptions'),false); resetCategories(); }
 }
-function closeTableMenu() { tableMenu.hidden = true; tableButton.setAttribute('aria-expanded','false'); gridGesture = null; tableInsertionRange = null; }
+function closeTableMenu() { tableMenu.hidden = true; tableButton.setAttribute('aria-expanded','false'); gridGesture = null; tableInsertionRange = null; tableMenuCell = null; }
 function previewGrid(rows,cols) {
   for (const b of tableGrid.children) b.classList.toggle('grid-preview',Number(b.dataset.row)<=rows && Number(b.dataset.col)<=cols);
   $('tableSize').textContent = rows && cols ? `${cols} × ${rows} — ${cols} column${cols===1?'':'s'}, ${rows} row${rows===1?'':'s'}` : 'Choose rows and columns';
@@ -1006,7 +1008,7 @@ tableGrid.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'&&!gridG
 tableMenu.addEventListener('pointerdown', e => { if(e.pointerType==='mouse'&&e.target.closest('button')) e.preventDefault(); });
 tableButton.addEventListener('click',()=>{
   if(!tableMenu.hidden){closeTableMenu();return;}
-  capture(); activeCell=currentCell();
+  capture(); activeCell=currentCell(); tableMenuCell=activeCell;
   tableInsertionRange=inNotes(savedRange)?savedRange.cloneRange():null;
   previewGrid(0,0); resetCategories();
   updateTableMenu(); setExpanded($('editTable'),$('tableEditOptions'),!!activeCell);
@@ -1138,6 +1140,24 @@ $('tableQuantityForm').addEventListener('submit',e=>{
   if(!Number.isInteger(n)||n<1||n>max){refreshQuantity();return;}
   quantityTarget=null;quantityDialog.close();tableAction(action,n,cell,direction);
 });
+// Copy the DOM, not the clipboard's plain text: all table theme metadata,
+// cell borders/shading and nested rich text remain independently editable.
+function duplicateWholeTable(table) {
+  if (!table || !notes.contains(table)) return;
+  const copy=table.cloneNode(true);
+  for (const el of copy.querySelectorAll('.table-selected,.image-selected')) {
+    el.classList.remove('table-selected','image-selected');
+    if (!el.className) el.removeAttribute('class');
+  }
+  const blank=()=>{const div=document.createElement('div');div.append(document.createElement('br'));return div;};
+  const next=table.nextElementSibling;
+  table.after(blank(),copy);
+  if (!next || next.matches('table')) copy.after(blank());
+  selectImage(null);
+  focusCell(copy.rows[0]?.cells[0]);
+  changed();
+  copy.scrollIntoView({block:'nearest',inline:'nearest'});
+}
 function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
   if(!cell||!notes.contains(cell)){closeTableMenu();return;}
   const table=cell.closest('table'), row=cell.parentElement, ri=row.rowIndex, ci=cell.cellIndex;
@@ -1147,6 +1167,7 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
     selectedCells=selectedKind==='cell'?[cell]:selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
     focusCell(cell);cellAnchor=cell;for(const c of selectedCells)c.classList.add('table-selected');return;
   }
+  if(action==='duplicate-table'){duplicateWholeTable(table);return;}
   const {total,max}=quantityBounds(action,cell,direction);
   if(!Number.isInteger(quantity)||quantity<1||quantity>max)return;
   if(action==='delete-table'||(action.startsWith('delete-')&&quantity===total)){
@@ -1177,8 +1198,8 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
   normalizeHeaders(table);const targetRow=table.rows[newRow];focusCell(targetRow.cells[Math.min(newCol,targetRow.cells.length-1)]);changed();
 }
 for(const b of tableMenu.querySelectorAll('[data-table-action]'))b.addEventListener('click',()=>{
-  const action=b.dataset.tableAction,cell=currentCell();
-  if(quantityActions.has(action)&&cell)openQuantity(action,cell);else tableAction(action);
+  const action=b.dataset.tableAction,cell=tableMenuCell&&notes.contains(tableMenuCell)?tableMenuCell:currentCell();
+  if(quantityActions.has(action)&&cell)openQuantity(action,cell);else tableAction(action,1,cell);
 });
 notes.addEventListener('copy',e=>{
   if(!selectedCells.length)return;
