@@ -301,16 +301,17 @@ function pageLabel(page) {
 function activeSheet(){const tab=activePage();return tab?.sheets[tab.sheetIndex];}
 function refreshPageNavigation(){const tab=activePage();if(!tab)return;const i=tab.sheetIndex,n=tab.sheets.length;$('pageIndicator').textContent=`Page ${i+1} of ${n}`;$('prevPage').disabled=i===0;$('nextPage').disabled=i===n-1;$('deletePage').disabled=n===1;}
 function movePage(i){const tab=activePage();if(!tab||i<0||i>=tab.sheets.length||i===tab.sheetIndex)return;snapshotPage();tab.sheetIndex=i;loadPage(tab);}
-function renderTabs() {
+function renderTabs(reveal = true) {
+  cancelTabGesture();
   const list=$('notebookTabs'); list.replaceChildren();
   for(const page of pages) {
     const b=document.createElement('button'); b.type='button'; b.className='notebook-tab'; b.id='tab-'+page.id; b.dataset.page=page.id;
     b.setAttribute('role','tab'); b.setAttribute('aria-controls','notebookPanel');
     b.addEventListener('click',()=>switchTab(page.id)); list.append(b);
   }
-  refreshTabs();
+  refreshTabs(reveal);
 }
-function refreshTabs() {
+function refreshTabs(reveal = true) {
   for(const page of pages) {
     const b=$('tab-'+page.id); if(!b)continue;
     const label=pageLabel(page), active=page.id===activeTabId;
@@ -322,7 +323,7 @@ function refreshTabs() {
   $('tabColorPreview').style.backgroundColor=page.color;
   $('deleteTab').disabled=pages.length===1; refreshPageNavigation();
   const list=$('notebookTabs'), b=$('tab-'+page.id);
-  if(b){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
+  if(b && reveal && !tabGesture){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
 }
 function snapshotPage() {
   const sheet=activeSheet(); if(!sheet)return;
@@ -378,9 +379,9 @@ function restore() {
   if(data?.version===13 && Array.isArray(data.pages))lastPayload=JSON.stringify({version:13,pages:data.pages,activeTabId:data.activeTabId,tabSerial:data.tabSerial,subjectName:data.subjectName});
   renderTabs(); loadPage(activePage());
 }
-function save() {
+function save(revealTabs = true) {
   if(!storageReady||syncApplying||deletedHere)return Promise.resolve();
-  refreshHeaderHighlight();snapshotPage();refreshTabs();
+  refreshHeaderHighlight();snapshotPage();refreshTabs(revealTabs !== false);
   const state={version:13,pages,activeTabId,tabSerial,subjectName},payload=JSON.stringify(state);
   if(isDeleted()){if(payload!==lastPayload)unsavedSubject=true;markDeletedElsewhere();return Promise.resolve();}
   if(externalChange){browserStatus(payload===lastPayload?'Updated elsewhere':'Unsaved','Could not save safely — this notepad changed in another window. Download unsaved pages, then reload.');return Promise.resolve();}
@@ -1275,9 +1276,99 @@ notes.addEventListener('keydown',e=>{
 });
 notes.addEventListener('input',clearTableSelection);
 // Tab controls and keyboard navigation.
+// Reorder the actual page objects by id, preserving every sheet and its formatting.
+const tabStrip=$('notebookTabs');
+let tabGesture=null, suppressTabClick=false;
+function moveNotebookTab(id, index){
+  const from=pages.findIndex(p=>p.id===id);
+  if(from<0||!Number.isInteger(index)||index<0||index>=pages.length||from===index)return false;
+  snapshotPage();
+  const [moved]=pages.splice(from,1); pages.splice(index,0,moved);
+  renderTabs(false); save(false);
+  $('tabOrderStatus').textContent=`Moved ${pageLabel(moved)} to position ${index+1} of ${pages.length}.`;
+  return true;
+}
+function clearTabDropMarker(){
+  for(const el of tabStrip.querySelectorAll('.tab-drop-before,.tab-drop-after'))el.classList.remove('tab-drop-before','tab-drop-after');
+}
+function cancelTabGesture(){
+  const g=tabGesture;if(!g)return;
+  tabGesture=null;clearTimeout(g.hold);cancelAnimationFrame(g.frame);
+  clearTabDropMarker();g.button.classList.remove('tab-dragging');tabStrip.classList.remove('tab-reordering');
+  if(g.button.hasPointerCapture(g.pointerId))try{g.button.releasePointerCapture(g.pointerId);}catch{}
+}
+function updateTabDrop(g){
+  clearTabDropMarker();
+  const others=[...tabStrip.querySelectorAll('.notebook-tab')].filter(b=>b!==g.button);
+  let index=others.findIndex(b=>{const r=b.getBoundingClientRect();return g.x<r.left+r.width/2;});
+  if(index<0)index=others.length;
+  g.index=index;
+  if(others[index])others[index].classList.add('tab-drop-before');
+  else others.at(-1)?.classList.add('tab-drop-after');
+}
+function tabAutoScroll(g){
+  if(tabGesture!==g||g.mode!=='drag')return;
+  const r=tabStrip.getBoundingClientRect(),edge=Math.min(52,r.width/4);
+  if(g.y>=r.top-48&&g.y<=r.bottom+48){
+    const speed=g.x<r.left+edge?-Math.min(18,Math.max(0,(r.left+edge-g.x)*.35)):g.x>r.right-edge?Math.min(18,Math.max(0,(g.x-r.right+edge)*.35)):0;
+    if(speed){tabStrip.scrollLeft+=speed;updateTabDrop(g);}
+  }
+  g.frame=requestAnimationFrame(()=>tabAutoScroll(g));
+}
+function startTabDrag(g){
+  if(tabGesture!==g||g.mode!=='pending'||pages.length<2)return;
+  clearTimeout(g.hold);g.mode='drag';suppressTabClick=true;
+  g.button.classList.add('tab-dragging');tabStrip.classList.add('tab-reordering');
+  updateTabDrop(g);g.frame=requestAnimationFrame(()=>tabAutoScroll(g));
+}
+tabStrip.addEventListener('pointerdown',e=>{
+  const b=e.target.closest('.notebook-tab');
+  if(!b||e.button!==0||!e.isPrimary||tabGesture||!storageReady||syncApplying)return;
+  suppressTabClick=false;
+  const g={button:b,id:b.dataset.page,pointerId:e.pointerId,touch:e.pointerType==='touch',startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,scroll:tabStrip.scrollLeft,mode:'pending',index:pages.findIndex(p=>p.id===b.dataset.page),hold:0,frame:0};
+  tabGesture=g;b.setPointerCapture(e.pointerId);
+  // On touchscreens, swipe immediately to scroll, or hold briefly to reorder.
+  if(g.touch&&pages.length>1)g.hold=setTimeout(()=>startTabDrag(g),300);
+});
+tabStrip.addEventListener('pointermove',e=>{
+  const g=tabGesture;if(!g||g.pointerId!==e.pointerId)return;
+  g.x=e.clientX;g.y=e.clientY;
+  const dx=g.x-g.startX,dy=g.y-g.startY;
+  if(g.mode==='pending'&&Math.hypot(dx,dy)>8){
+    clearTimeout(g.hold);
+    if(g.touch){
+      suppressTabClick=true;
+      if(Math.abs(dy)>Math.abs(dx)){g.mode='vertical';return;}
+      g.mode='scroll';
+    }else if(pages.length>1)startTabDrag(g);
+  }
+  if(g.mode==='scroll'){e.preventDefault();tabStrip.scrollLeft=g.scroll-dx;}
+  if(g.mode==='drag'){e.preventDefault();updateTabDrop(g);}
+},{passive:false});
+tabStrip.addEventListener('pointerup',e=>{
+  const g=tabGesture;if(!g||g.pointerId!==e.pointerId)return;
+  const rect=tabStrip.getBoundingClientRect();
+  if(g.mode==='drag'){g.x=e.clientX;g.y=e.clientY;updateTabDrop(g);}
+  const drop=g.mode==='drag'&&g.y>=rect.top-48&&g.y<=rect.bottom+48;
+  const tap=g.touch&&g.mode==='pending';
+  if(g.mode!=='pending'||tap)suppressTabClick=true;
+  cancelTabGesture();
+  if(drop)moveNotebookTab(g.id,g.index);
+  else if(tap)switchTab(g.id);
+});
+for(const event of ['pointercancel','lostpointercapture'])tabStrip.addEventListener(event,e=>{
+  if(tabGesture?.pointerId===e.pointerId){suppressTabClick=true;cancelTabGesture();}
+});
+tabStrip.addEventListener('click',e=>{
+  if(suppressTabClick&&e.detail!==0){e.preventDefault();e.stopImmediatePropagation();suppressTabClick=false;}
+},true);
+tabStrip.addEventListener('contextmenu',e=>{if(tabGesture?.touch||e.target.closest('.notebook-tab'))e.preventDefault();});
+tabStrip.addEventListener('dragstart',e=>e.preventDefault());
+window.addEventListener('blur',cancelTabGesture);
 $('addTab').addEventListener('click',()=>{
   snapshotPage(); const number=tabSerial+1; const page=newPage('Tab '+number,tabPalette[(number-1)%tabPalette.length]);
-  pages.push(page); activeTabId=page.id; renderTabs(); loadPage(page); heading.focus({preventScroll:true});
+  const index=pages.findIndex(p=>p.id===activeTabId);
+  pages.splice(index<0?pages.length:index+1,0,page); activeTabId=page.id; renderTabs(); loadPage(page); heading.focus({preventScroll:true});
 });
 $('deleteTab').addEventListener('click',()=>{
   if(pages.length<=1)return;
@@ -1287,7 +1378,13 @@ $('deleteTab').addEventListener('click',()=>{
 });
 $('notebookTabs').addEventListener('keydown',e=>{
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-  e.preventDefault(); const index=pages.findIndex(p=>p.id===activeTabId);
+  e.preventDefault();
+  if(e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){
+    const id=e.target.closest('.notebook-tab')?.dataset.page||activeTabId;
+    const index=pages.findIndex(p=>p.id===id),next=index+(e.key==='ArrowLeft'?-1:1);
+    if(moveNotebookTab(id,next))$('tab-'+id)?.focus({preventScroll:true});return;
+  }
+  const index=pages.findIndex(p=>p.id===activeTabId);
   const next=e.key==='Home'?0:e.key==='End'?pages.length-1:(index+(e.key==='ArrowLeft'?-1:1)+pages.length)%pages.length;
   switchTab(pages[next].id); $('tab-'+pages[next].id).focus({preventScroll:true});
 });
@@ -2167,7 +2264,7 @@ window.syncAdapter={
    }
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
- interacting(){return [...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog')||document.activeElement===heading||notes.contains(document.activeElement);},
+ interacting(){return !!tabGesture||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog')||document.activeElement===heading||notes.contains(document.activeElement);},
  async apply(data,expected,canonical){
    this.validate(data);await bootReady;await flushSaves();
    syncApplying=true;workspace.inert=true;

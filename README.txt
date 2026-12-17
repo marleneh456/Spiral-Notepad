@@ -117,3 +117,11 @@ Click or tap any cell (or use Insert table > Edit table > Select > Table). Open 
 Copy and paste tables
 ---------------------
 Select a cell, then Insert table > Edit table > Copy table. Go to the desired page or notepad, tap a blank paragraph (or select a paragraph or existing table), then Insert table > Paste table. The pasted copy is independent, and all supported formatting is retained. The table is placed at a blank paragraph or after the current paragraph/table; if there is no caret it is appended to the page. The app clipboard uses IndexedDB on this browser and is not synchronized to other devices. If that storage is unavailable, copying is limited to the current window. Duplicate table still inserts a copy directly below the original.
+
+TAB ORDER UPDATE
+- Add tab inserts a new divider immediately after the active divider.
+- Drag a tab with a mouse to move it. On a touchscreen, hold the tab for about 300 ms, then drag. A quick sideways swipe scrolls the tab strip instead.
+- A blue marker indicates the insertion position. Hold near either edge of the tab strip to scroll to hidden tabs during a drag.
+- Keyboard: focus a tab and press Alt + Left/Right to move it one position.
+- Reordering preserves all sheets, colors, formatting, and the active tab. The existing notebook storage and sync snapshot retain the new array order. No migration or new token is required.
+- Browser gesture tests used simulated IndexedDB storage. Real iPhone Safari and live GitHub Pages were not tested.

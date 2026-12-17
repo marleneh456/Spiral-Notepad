@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=overflow-scroll-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=table-clipboard-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=tab-order-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=table-clipboard-1" defer></script><script src="script.js?v=tab-order-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -10,7 +10,8 @@
     <header class="toolbar"><div class="app-name"><span class="app-title">Spiral Notepad</span><span class="offline">Offline</span></div></header>
     <div class="notebook-column">
       <div class="divider-strip" id="dividerStrip" aria-label="Notebook dividers">
-        <div id="notebookTabs" class="notebook-tabs" role="tablist" aria-label="Notebook pages"></div>
+        <div id="notebookTabs" class="notebook-tabs" role="tablist" aria-label="Notebook pages" aria-describedby="tabOrderHint"></div>
+        <span id="tabOrderStatus" class="tab-order-status" role="status" aria-live="polite"></span>
       </div>
       <div class="notebook" id="notebookPanel" role="tabpanel">
         <div class="binding" id="binding" aria-hidden="true"></div>
@@ -65,6 +66,7 @@
         <button class="wide" type="button" id="addTab"><span class="tool-icon">＋</span> Add tab</button>
         <button class="wide" type="button" id="tabColor"><span class="tab-color-preview" id="tabColorPreview" aria-hidden="true"></span> Tab color</button>
         <button class="wide tab-delete" type="button" id="deleteTab"><span class="tool-icon">×</span> Delete tab</button>
+        <p id="tabOrderHint" class="indent-hint">Drag tabs to reorder. On touchscreens, hold a tab briefly, then drag; swipe normally to scroll. Keyboard: Alt + Left/Right.</p>
       </section>
       <section class="tool-section"><h3>Notebook pages</h3>
         <button class="wide" type="button" id="addPage"><span class="tool-icon">＋</span> Add page</button>
