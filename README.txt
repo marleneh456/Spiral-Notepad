@@ -1,12 +1,21 @@
-SPIRAL NOTEPAD — Version 32
+IMPORTANT STORAGE UPGRADE — READ FIRST
+- If a page shows the old storage-full warning, download that page (.md) before refreshing. Unsaved content cannot be recovered from the ZIP or migrated from browser storage.
+- Back up all saved notebooks before updating. Close other old-version notebook tabs on both devices.
+- Deploy all files to the same existing public GitHub Pages repository and URL. Keep your existing .git folder. Do not clear site data.
+- Saved localStorage notebooks migrate automatically on first open. The old notebook entries are removed only after their copy has committed to IndexedDB. Other apps' data is untouched.
+- Wait for "Saved on this device" before closing a page. Open Notebook tools > Storage Manager for estimated browser usage, persistence request, backup and retry.
+- Local storage capacity is determined by the browser. Per-image limit: 10 MiB. Device Sync limit: 96 MiB of serialized data (including encoded images); local backup is not subject to that sync limit.
+- Update both devices before reconnecting sync. Your existing private repository and valid token still work. See SYNC-SETUP.md for details.
+
+SPIRAL NOTEPAD — Version 33 (IndexedDB storage upgrade)
 
 1. Extract the ZIP. Open index.html in your browser. No internet, server, installation or external libraries are needed.
 2. Type a header and notes on the ruled paper. Select text and use the toolbox to format it. The notebook header is the title; there is no heading-style selector. Tab indents selected text or inserts a tab at the caret; with no selection in a table, Tab navigates cells.
 3. Download notes (.md) exports Markdown, including the notebook title, bold, italics, strikethrough, lists, links and Markdown tables. New tab indentation is exported as nonbreaking spacing so leading tabs do not create Markdown code blocks. Existing blockquote formatting is preserved. Tables and strikethrough use common GitHub-flavored Markdown syntax.
-4. Notes save automatically if your browser allows local storage for local files. To keep existing notes, replace the original HTML, CSS and JS files in the same folder instead of moving the site; local-file storage varies by browser. Back up your notes before replacing any files.
+4. Notes save automatically in IndexedDB when your browser allows it. GitHub Pages is the recommended stable origin. To keep existing notes, replace the original HTML, CSS and JS files in the same folder instead of moving the site; local-file storage varies by browser. Back up your notes before replacing any files.
 5. The Spiral Notepad title text aligns exactly with the editable paper header. The Offline badge sits beside the title without shifting its center. The toolbox is on the right on wide screens and above the paper on narrow screens. Clear notes requires confirmation.
 
-All code is in index.html, style.css and script.js.
+The project also includes notebook-storage.js, device-sync.js, device-sync.css, and a bundled Markdown parser. Deploy every file.
 
 Table tools: Click Insert table, then hover or tap a cell in the 5×5 size grid. Click to insert; for custom sizes use Insert table… . Click an existing table cell and open the table menu again. Edit table offers Insert (column left/right, row above/below), Select (table/column/row), and Delete (table/column/row). Selection is highlighted blue; Ctrl+C copies the selected cells as tab-separated text, Delete/Backspace clears their contents, and Escape cancels selection. Structural deletion uses the menu. The first row is the Markdown header. Structural edits are not guaranteed to be undoable with Ctrl+Z. The menu expands within a floating panel to fit smaller touchscreens.
 
@@ -17,10 +26,10 @@ Notebook tabs: Add tab creates an independent page with a colored divider. Type 
 
 Link preview: Insert link as usual. Hover over any linked text to see its full web address and Ctrl+Click hint. Click the address in the preview, or Ctrl+Click the linked text (Command+Click on Mac), to open in a new tab. Normal clicks allow editing without navigating away. On touchscreens, tap the linked text and then tap the address. Ctrl+Enter (Command+Enter on Mac) also follows the link when the caret is inside it. Escape or clicking elsewhere dismisses the preview. The notebook itself remains offline; visiting external websites requires internet access. Link previews are not included in Markdown downloads or saved notes.
 
-Version 10: Add image inserts local PNG, JPEG, GIF, WebP, BMP and AVIF files (up to 3 MB each). Animated GIFs retain animation. Images are stored in notes as data URLs, including in Markdown exports. Some Markdown viewers block embedded data URLs. Browser local storage has a total quota; if saving fails, the status bar warns you and you should download your current pages before closing.
+Version 10 (historical limit, now 10 MiB): Add image inserts local PNG, JPEG, GIF, WebP, BMP and AVIF files (up to 3 MB each). Animated GIFs retain animation. Images are stored in notes as data URLs, including in Markdown exports. Some Markdown viewers block embedded data URLs. Browser local storage has a total quota; if saving fails, the status bar warns you and you should download your current pages before closing.
 Add page creates a new blank page in the selected divider. Previous/Next below the notebook navigate pages. Delete page removes only the current page after confirmation. The currently displayed page header names its tab. Switching pages updates the tab name; a blank header uses the divider’s default label. Download page exports the current page, and Clear page clears only the current page. Previous version data is migrated when available in the same browser storage location. Extracting to a new folder can use a different local storage location.
 
-Version 11: The Add image button has an always-visible 3 MB per-image warning below it. Oversized images are rejected with a message showing the selected file size. Total offline browser storage remains limited.
+Version 11 (historical limit, now 10 MiB): The Add image button has an always-visible 3 MB per-image warning below it. Oversized images are rejected with a message showing the selected file size. Total offline browser storage remains limited.
 
 Version 12: Add image opens a size preview before insertion. Small (25%), Medium (50%), Large (75%), Full width (100%), Original (fit to paper), or Custom (1–100% of the writing area). Aspect ratio is preserved; tall images remain capped at the existing display maximum. Click an inserted image and use Image size, or double-click it, to change its display width. The chosen size is saved with the page and exported using HTML image width inside Markdown; some Markdown readers may ignore it or block data URLs. Display size alone does not reduce file bytes. Oversized JPEG, PNG and BMP files can be explicitly compressed to fit the 3 MB per-image limit; compression can reduce quality and flatten animation. GIF, WebP and AVIF must already be within the limit to avoid losing animation. Total local storage still depends on the browser.
 

@@ -13,7 +13,10 @@ const normalSubject = value => String(value || '').trim().slice(0,100) || 'Untit
 let subjectName = subjectId === 'main' ? 'Main notepad' : normalSubject(launchParams.get('subject'));
 let lastStoredRaw = null, lastPayload = '', unsavedSubject = false, externalChange = false;
 let deletedHere = false;
-function isDeleted(id=subjectId){try{return localStorage.getItem(deletedPrefix+id)!==null;}catch{return false;}}
+const store = window.notebookStorage;
+let storageReady=false, pendingSave=null, saveWorker=null, syncApplying=false;
+let storageFailure=null;
+function isDeleted(id=subjectId){try{return store.get(deletedPrefix+id)!==null;}catch{return false;}}
 function makeSubjectId(){return globalThis.crypto?.randomUUID?.() || ('subject-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));}
 function markDeletedElsewhere(){
   externalChange=true;
@@ -42,12 +45,11 @@ function subjectURL(id, name){
 function listSubjects(){
   const entries = [];
   try {
-    for(let i=0;i<localStorage.length;i++){
-      const key=localStorage.key(i);
+    for(const [key,raw] of store.entries()){
       if(key!==mainStorageKey && !key?.startsWith(subjectPrefix))continue;
       const id=key===mainStorageKey?'main':key.slice(subjectPrefix.length);
       if(id===subjectId || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || isDeleted(id))continue;
-      try { const data=JSON.parse(localStorage.getItem(key)); if(!data || typeof data!=='object')continue;
+      try { const data=JSON.parse(raw); if(!data || typeof data!=='object')continue;
         entries.push({id,name:normalSubject(data.subjectName || (id==='main'?'Main notepad':'Untitled notepad')),updatedAt:data.updatedAt});
       }catch{}
     }
@@ -81,11 +83,12 @@ function configureSubjects(){
     $('newSubjectName').value='';$('newNotepadDialog').showModal();$('newSubjectName').focus();
   });
   $('cancelNewNotepad').addEventListener('click',()=>$('newNotepadDialog').close());
-  $('newNotepadForm').addEventListener('submit',e=>{
+  $('newNotepadForm').addEventListener('submit',async e=>{
     e.preventDefault();const name=$('newSubjectName').value.trim();if(!name)return;
     const id=makeSubjectId();
-    save();
-    try {localStorage.setItem(subjectPrefix+id,JSON.stringify({version:13,subjectName:name,updatedAt:new Date().toISOString(),pages:[],activeTabId:'',tabSerial:0}));}catch{}
+    await save();
+    if(unsavedSubject){alert('Save or back up this notepad before creating another.');return;}
+    try {await store.write(subjectPrefix+id,JSON.stringify({version:13,subjectName:name,updatedAt:new Date().toISOString(),pages:[],activeTabId:'',tabSerial:0}),null,deletedPrefix+id);}catch(err){alert('Could not create notepad: '+err.message);return;}
     const mode=$('notepadOpenMode').value;$('newNotepadDialog').close();refreshSubjectList();launchSubject(id,name,mode);
   });
   $('savedNotepads').addEventListener('change',()=>{$('openNotepad').disabled=!$('savedNotepads').value;});
@@ -103,14 +106,15 @@ function configureSubjects(){
     $('deleteNotepadDialog').showModal();$('cancelDeleteNotepad').focus();
   });
   $('cancelDeleteNotepad').addEventListener('click',()=>$('deleteNotepadDialog').close());
-  $('deleteNotepadForm').addEventListener('submit',e=>{
+  $('deleteNotepadForm').addEventListener('submit',async e=>{
     e.preventDefault();
     const error=$('deleteNotepadError');
     try {
       // Keep a tiny deletion marker so another open copy or old bookmark
       // cannot recreate the deleted subject by saving stale notes.
-      localStorage.setItem(deletedPrefix+subjectId,'1');
-      try{localStorage.removeItem(storageKey);}catch(err){localStorage.removeItem(deletedPrefix+subjectId);throw err;}
+      await save();
+      if(unsavedSubject)throw Error('Unsaved changes');
+      await store.remove(storageKey,deletedPrefix+subjectId,lastStoredRaw);
     }catch(err){error.textContent='Could not delete this notepad from browser storage. Your notes have not been intentionally removed. Check storage permissions and try again.';error.hidden=false;return;}
     deletedHere=true;unsavedSubject=false;externalChange=true;
     $('deleteNotepadDialog').close();
@@ -118,13 +122,11 @@ function configureSubjects(){
     status.textContent='Notepad deleted.';
     try{openRemainingSubject();}catch(err){$('notepadMessage').textContent='Notepad deleted. Reload to open a different notepad.';}
   });
-  window.addEventListener('focus',()=>{if(isDeleted())markDeletedElsewhere();refreshSubjectList();});
-  window.addEventListener('storage',e=>{
+  store.onChange(()=>{
+    if(deletedHere)return;
     if(isDeleted()){markDeletedElsewhere();refreshSubjectList();return;}
-    if(e.key===storageKey || e.key===null){
-      try{if(localStorage.getItem(storageKey)!==lastStoredRaw){externalChange=true;browserStatus(unsavedSubject?'Unsaved':'Updated elsewhere','Could not save safely — this notepad changed in another window. Download any unsaved pages, then reload.');}}catch{}
-    }
-    if(e.key===null||e.key===mainStorageKey||e.key?.startsWith(subjectPrefix)||e.key?.startsWith(deletedPrefix))refreshSubjectList();
+    if(!saveWorker&&!syncApplying&&store.get(storageKey)!==lastStoredRaw){externalChange=true;browserStatus(unsavedSubject?'Unsaved':'Updated elsewhere','This notepad changed in another window. Download unsaved pages, then reload.');}
+    refreshSubjectList();
   });
   window.addEventListener('beforeunload',e=>{if(unsavedSubject&&!deletedHere){e.preventDefault();e.returnValue='';}});
 }
@@ -351,8 +353,8 @@ function switchTab(id) {
 }
 function restore() {
   let data=null;
-  try { lastStoredRaw=localStorage.getItem(storageKey); data=JSON.parse(lastStoredRaw||'null'); }
-  catch { status.textContent='Local storage unavailable — download to keep your notes'; }
+  try { lastStoredRaw=store.get(storageKey); data=JSON.parse(lastStoredRaw||'null'); }
+  catch { externalChange=true;status.textContent='Saved notebook data is unreadable. Restore a backup before editing.'; }
   if(typeof data?.subjectName==='string')subjectName=normalSubject(data.subjectName);
   updateSubjectField();
   if(data && Array.isArray(data.pages)) {
@@ -377,20 +379,28 @@ function restore() {
   renderTabs(); loadPage(activePage());
 }
 function save() {
-  refreshHeaderHighlight();
-  snapshotPage(); refreshTabs();
-  const state={version:13,pages,activeTabId,tabSerial,subjectName}, payload=JSON.stringify(state);
-  if(deletedHere)return;
-  if(isDeleted()){if(payload!==lastPayload)unsavedSubject=true;markDeletedElsewhere();return;}
-  try {
-    if(externalChange || localStorage.getItem(storageKey)!==lastStoredRaw){
-      externalChange=true;
-      browserStatus(payload===lastPayload?'Updated elsewhere':'Unsaved','Could not save safely — this notepad changed in another window. Download any unsaved pages, then reload.');return;
-    }
-    if(payload!==lastPayload){const raw=JSON.stringify({...state,updatedAt:new Date().toISOString()});localStorage.setItem(storageKey,raw);lastStoredRaw=raw;lastPayload=payload;}
-    browserStatus('Saved','Saved on this device');
-  } catch { browserStatus('Unsaved','Could not save locally — download to keep your notes'); }
+  if(!storageReady||syncApplying||deletedHere)return Promise.resolve();
+  refreshHeaderHighlight();snapshotPage();refreshTabs();
+  const state={version:13,pages,activeTabId,tabSerial,subjectName},payload=JSON.stringify(state);
+  if(isDeleted()){if(payload!==lastPayload)unsavedSubject=true;markDeletedElsewhere();return Promise.resolve();}
+  if(externalChange){browserStatus(payload===lastPayload?'Updated elsewhere':'Unsaved','Could not save safely — this notepad changed in another window. Download unsaved pages, then reload.');return Promise.resolve();}
+  if(payload===lastPayload&&!saveWorker){browserStatus('Saved','Saved on this device');return Promise.resolve();}
+  pendingSave=payload;browserStatus('Saving','Saving on this device…');
+  if(!saveWorker){
+    saveWorker=(async()=>{
+      while(pendingSave!==null){
+        const next=pendingSave;pendingSave=null;
+        if(next===lastPayload)continue;
+        const raw=next.slice(0,-1)+',"updatedAt":'+JSON.stringify(new Date().toISOString())+'}';
+        try{await store.write(storageKey,raw,lastStoredRaw,deletedPrefix+subjectId);lastStoredRaw=raw;lastPayload=next;storageFailure=null;}
+        catch(err){storageFailure=err;pendingSave=null;if(/changed|deleted/.test(err.message||''))externalChange=true;browserStatus('Unsaved','Could not save locally — '+(externalChange?'notepad changed in another window.':'browser storage is full or unavailable.')+' Download your pages before closing.');return;}
+      }
+      browserStatus('Saved','Saved on this device');
+    })().finally(()=>{saveWorker=null;});
+  }
+  return saveWorker;
 }
+async function flushSaves(){if(saveWorker)await saveWorker;if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
 function layout() {
   refreshHeaderHighlight();
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
@@ -707,7 +717,7 @@ function parseMarkdownPage(source, filename) {
     for (const img of exportedNotes.querySelectorAll('img')) {
       const src = img.getAttribute('src') || '';
       if (!validImage(src) || sourceBytes(src) > IMAGE_LIMIT) {
-        img.replaceWith(document.createTextNode(`[${img.getAttribute('alt') || 'Image'} — image not embedded or exceeds 3 MB]`));
+        img.replaceWith(document.createTextNode(`[${img.getAttribute('alt') || 'Image'} — image not embedded or exceeds 10 MiB]`));
         missingImages++;
       }
     }
@@ -727,7 +737,7 @@ function parseMarkdownPage(source, filename) {
     const src = img.getAttribute('src') || '';
     if (!validImage(src) || sourceBytes(src)>IMAGE_LIMIT) {
       const label = img.getAttribute('alt') || 'Image';
-      img.replaceWith(document.createTextNode(`[${label} — image not embedded or exceeds 3 MB]`));
+      img.replaceWith(document.createTextNode(`[${label} — image not embedded or exceeds 10 MiB]`));
       missingImages++;
     }
   }
@@ -762,7 +772,7 @@ markdownFile.addEventListener('change',async()=>{
   const tab=activePage(), sheet=activeSheet();
   if(!/\.(md|markdown)$/i.test(file.name)){message.textContent='Choose a Markdown (.md or .markdown) file.';return;}
   // Bound unusually large files before parsing; normal exported pages fit.
-  if(file.size>16*1024*1024){message.textContent='This Markdown file is larger than 16 MB. Split it into smaller pages first.';return;}
+  if(file.size>64*1024*1024){message.textContent='This Markdown file is larger than 64 MiB. Split it into smaller pages first.';return;}
   uploadMarkdown.disabled=true;message.textContent='Opening Markdown…';
   try {
     const imported=parseMarkdownPage(await file.text(),file.name);
@@ -775,7 +785,8 @@ markdownFile.addEventListener('change',async()=>{
     loadPage(tab);
     message.textContent=occupied?'Opened in a new page.':'Markdown page opened.';
     if(imported.missingImages)message.textContent+=` ${imported.missingImages} image(s) could not be embedded; use Add image to restore them.`;
-    if(status.textContent.startsWith('Could not save'))message.textContent+=' Browser storage is full or unavailable. Download the page before closing.';
+    if(saveWorker)await saveWorker;
+    if(unsavedSubject)message.textContent+=' Could not save locally. Download the page before closing.';
   }catch(err){console.error(err);message.textContent='Unable to open this Markdown file. Your existing notes were not replaced.';}
   finally{uploadMarkdown.disabled=false;markdownFile.value='';}
 });
@@ -1285,7 +1296,7 @@ $('prevPage').addEventListener('click',()=>movePage(activePage().sheetIndex-1));
 $('nextPage').addEventListener('click',()=>movePage(activePage().sheetIndex+1));
 // Local images: display width and optional file compression are separate.
 const imageFile=$('imageFile'), imageDialog=$('imageDialog'), imagePreview=$('imageSizePreview');
-const IMAGE_LIMIT=3*1024*1024;
+const IMAGE_LIMIT=10*1024*1024;
 let imageTarget=null, selectedImage=null, imageDraft=null, imageBusy=false, chosenImageAlignment='left';
 function selectImage(img){
   if(selectedImage)selectedImage.classList.remove('image-selected');
@@ -1315,7 +1326,7 @@ function refreshImageDialog(){
   $('imageDetails').textContent=`${imageDraft.pixelWidth} × ${imageDraft.pixelHeight} px · ${prettyBytes(bytes)}`;
   $('imageCompression').hidden=imageDraft.mode==='resize'||!tooBig;
   const compressible=/^data:image\/(?:jpeg|png|bmp);/i.test(imageDraft.src);
-  $('imageCompressionMessage').textContent='This file exceeds the 3 MB limit.';
+  $('imageCompressionMessage').textContent='This file exceeds the 10 MiB limit.';
   $('imageCompressionHint').textContent=compressible?'Reduce resolution and compress to fit offline storage. This may reduce quality and flatten any animation.':'Choose a smaller file. GIF, WebP and AVIF are not compressed here to avoid removing animation.';
   $('compressImage').hidden=!compressible;
   $('compressImage').disabled=imageBusy;
@@ -1374,7 +1385,7 @@ $('compressImage').addEventListener('click',async()=>{
   }catch{if(imageDraft===draft){$('imageSizeError').textContent='Could not reduce this image. Choose a smaller file.';$('imageSizeError').hidden=false;}}
   finally{if(imageDraft===draft){imageBusy=false;refreshImageDialog();}}
 });
-$('imageSizeForm').addEventListener('submit',e=>{
+$('imageSizeForm').addEventListener('submit',async e=>{
   e.preventDefault();const d=imageDraft,w=chosenWidth();
   if(!d||imageBusy||activeSheet()!==d.sheet||(w!==null&&(!Number.isInteger(w)||w<1||w>100)))return;
   if(d.mode==='resize'){
@@ -1386,7 +1397,8 @@ $('imageSizeForm').addEventListener('submit',e=>{
   const img=document.createElement('img');img.src=d.src;img.alt=d.alt;img.draggable=false;
   if(w!==null)img.style.width=w+'%';setImageAlignment(img,chosenImageAlignment);
   command('insertHTML',`<div>${img.outerHTML}</div><div><br></div>`);
-  if(status.textContent.startsWith('Could not save'))alert('The image was inserted, but browser storage is full or unavailable. Download this page before closing the notebook.');
+  if(saveWorker)await saveWorker;
+  if(unsavedSubject)alert('The image was inserted, but browser storage is full, unavailable, or changed elsewhere. Download this page before closing the notebook.');
 });
 notes.addEventListener('load',e=>{if(e.target.tagName==='IMG')layout();},true);
 
@@ -1999,21 +2011,30 @@ $('textHighlightForm').addEventListener('submit',e=>{e.preventDefault();applyHig
 $('removeHighlight').addEventListener('click',()=>applyHighlight(''));
 highlightDialog.addEventListener('close',()=>{highlightContext=null;});
 
-if(isDeleted()){openRemainingSubject();}else{
-restore(); changed(); configureSubjects(); window.addEventListener('resize', layout); if (window.ResizeObserver) new ResizeObserver(layout).observe(notebook); if (document.fonts) document.fonts.ready.then(layout);
-}
+const workspace=document.querySelector('.workspace');
+workspace.inert=true;
+status.textContent='Opening notebook storage…';
+const bootReady=(async()=>{
+  try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();changed();configureSubjects();window.addEventListener('resize',layout);if(window.ResizeObserver)new ResizeObserver(layout).observe(notebook);if(document.fonts)document.fonts.ready.then(layout);workspace.inert=false;}
+  catch(err){storageFailure=err;status.textContent='Could not open notebook storage. Your previous data has not been intentionally removed. Reload or check browser storage permissions.';console.error(err);workspace.inert=false;heading.disabled=true;notes.contentEditable='false';document.querySelectorAll('.toolbox button,.page-navigation button').forEach(b=>b.disabled=true);}
+})();
 
 // Sync all notepad subjects, including deletion markers. No other site storage is read.
 window.syncAdapter={
  id:'spiral-notepad',
- snapshot(){
-   if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');
+ async snapshot(){
+   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');await flushSaves();
    const entries={};
-   for(let i=0;i<localStorage.length;i++){
-     const k=localStorage.key(i);if(k!==mainStorageKey&&!k.startsWith(subjectPrefix)&&!k.startsWith(deletedPrefix))continue;
+   for(const [k,raw] of await store.refresh()){
      if(k.startsWith(deletedPrefix)){entries[k]='1';continue;}
-     const data=JSON.parse(localStorage.getItem(k));delete data.updatedAt;entries[k]=data;
+     const data=JSON.parse(raw);delete data.updatedAt;entries[k]=data;
    }
+   return {entries};
+ },
+ async backupSnapshot(){
+   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');if(saveWorker)await saveWorker;
+   const entries={};for(const [k,raw] of await store.refresh()){if(k.startsWith(deletedPrefix))entries[k]='1';else{const v=JSON.parse(raw);delete v.updatedAt;entries[k]=v;}}
+   if(unsavedSubject&&!deletedHere){snapshotPage();entries[storageKey]=JSON.parse(JSON.stringify({version:13,pages,activeTabId,tabSerial,subjectName}));delete entries[deletedPrefix+subjectId];}
    return {entries};
  },
  validate(data){
@@ -2028,21 +2049,41 @@ window.syncAdapter={
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
  interacting(){return [...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog')||document.activeElement===heading||notes.contains(document.activeElement);},
- apply(data,expected,canonical){
-   this.validate(data);if(canonical(this.snapshot())!==expected)throw Error('Local notebook changed during sync.');
-   const before=new Map(),next=new Map();for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k===mainStorageKey||k.startsWith(subjectPrefix)||k.startsWith(deletedPrefix))before.set(k,localStorage.getItem(k));}
-   for(const [k,v] of Object.entries(data.entries)){
-     const old=before.get(k);let same=false;try{if(k.startsWith(deletedPrefix))same=old==='1';else if(old){const o=JSON.parse(old);delete o.updatedAt;same=canonical(o)===canonical(v);}}catch{}
-     next.set(k,same?old:k.startsWith(deletedPrefix)?'1':JSON.stringify({...v,updatedAt:new Date().toISOString()}));
-   }
-   // Remove only our namespace; restore the exact previous values if quota is exceeded.
-   try{for(const k of before.keys())if(!next.has(k))localStorage.removeItem(k);for(const [k,v] of next)if(before.get(k)!==v)localStorage.setItem(k,v);}
-   catch(e){for(const k of next.keys())localStorage.removeItem(k);for(const [k,v] of before)localStorage.setItem(k,v);throw Error('Not enough browser storage to receive these notes. Local data restored.');}
-   if(isDeleted()||(!next.has(storageKey)&&before.has(storageKey))){externalChange=true;deletedHere=true;markDeletedElsewhere();refreshSubjectList();status.textContent='Synced: this notepad no longer exists. Open another saved notepad.';return;}
-   if(next.has(storageKey)&&next.get(storageKey)!==before.get(storageKey)){
-     pages=[];activeTabId='';tabSerial=0;lastStoredRaw=null;lastPayload='';externalChange=false;unsavedSubject=false;deletedHere=false;
-     restore();changed();
-   }
-   refreshSubjectList();
+ async apply(data,expected,canonical){
+   this.validate(data);await bootReady;await flushSaves();
+   syncApplying=true;workspace.inert=true;
+   try{
+     const before=await store.refresh(),next=new Map(),entries={};
+     for(const [k,raw] of before){if(k.startsWith(deletedPrefix))entries[k]='1';else{const v=JSON.parse(raw);delete v.updatedAt;entries[k]=v;}}
+     if(canonical({entries})!==expected)throw Error('Local notebook changed during sync.');
+     for(const [k,v] of Object.entries(data.entries)){
+       const old=before.get(k);let same=false;try{if(k.startsWith(deletedPrefix))same=old==='1';else if(old){const o=JSON.parse(old);delete o.updatedAt;same=canonical(o)===canonical(v);}}catch{}
+       next.set(k,same?old:k.startsWith(deletedPrefix)?'1':JSON.stringify({...v,updatedAt:new Date().toISOString()}));
+     }
+     await store.replace(before,next);
+     if(isDeleted()||(!next.has(storageKey)&&before.has(storageKey))){externalChange=true;deletedHere=true;markDeletedElsewhere();refreshSubjectList();status.textContent='Synced: this notepad no longer exists. Open another saved notepad.';return;}
+     if(next.has(storageKey)&&next.get(storageKey)!==before.get(storageKey)){
+       pages=[];activeTabId='';tabSerial=0;lastStoredRaw=null;lastPayload='';externalChange=false;unsavedSubject=false;deletedHere=false;
+       restore();browserStatus('Saved','Saved on this device');
+     }
+     refreshSubjectList();
+   }finally{syncApplying=false;workspace.inert=false;}
  }
+
 };
+
+// Storage manager reports the browser's origin-wide estimate, not a promised quota.
+const storageDialog=document.createElement('dialog');storageDialog.id='storage-dialog';storageDialog.className='storage-manager';
+storageDialog.innerHTML=`<div class="ds-head"><h2>Storage Manager</h2><button id="sm-close" type="button" aria-label="Close">×</button></div><p><strong>Notebook storage:</strong> IndexedDB</p><p id="sm-book">Calculating…</p><p id="sm-quota"></p><progress id="sm-progress" max="100" value="0" hidden></progress><p id="sm-persistent"></p><div class="ds-grid"><button id="sm-refresh" type="button">Refresh usage</button><button id="sm-persist" type="button">Protect storage</button><button id="sm-backup" type="button">Download all notepads</button><button id="sm-retry" type="button">Retry local save</button></div><p id="sm-status" role="status" aria-live="polite"></p><small>Usage and quota are estimates for this website origin, which may include your other GitHub Pages apps. Storage can still be removed by clearing browser data. Keep private backups.</small>`;
+document.body.append(storageDialog);
+function storageBytes(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GiB':n>=1048576?(n/1048576).toFixed(2)+' MiB':Math.round(n/1024)+' KiB';}
+async function refreshStorageManager(){
+ try{const data=await store.refresh();let bytes=0,count=0;for(const [k,v] of data){if(!k.startsWith(deletedPrefix)){bytes+=new Blob([v]).size;count++;}}$('sm-book').textContent=`${count} saved notepad${count===1?'':'s'} · ${storageBytes(bytes)} of serialized content`;
+ const e=await navigator.storage?.estimate?.();if(e&&Number.isFinite(e.quota)&&e.quota>0){$('sm-quota').textContent=`Browser estimate: ${storageBytes(e.usage||0)} used / ${storageBytes(e.quota)} quota (${storageBytes(Math.max(0,e.quota-(e.usage||0)))} estimated available)`;$('sm-progress').hidden=false;$('sm-progress').value=Math.min(100,100*(e.usage||0)/e.quota);}else{$('sm-quota').textContent='Browser quota estimate is not available.';}
+ const persistent=await navigator.storage?.persisted?.();$('sm-persistent').textContent=persistent?'Persistent storage: granted':'Persistent storage: not granted or unsupported';$('sm-persist').disabled=typeof navigator.storage?.persist!=='function';
+ }catch(e){$('sm-status').textContent='Could not read storage usage: '+e.message;}
+}
+$('storageManager').onclick=()=>{storageDialog.showModal();refreshStorageManager();};$('sm-close').onclick=()=>storageDialog.close();$('sm-refresh').onclick=refreshStorageManager;
+$('sm-persist').onclick=async()=>{try{const ok=await navigator.storage.persist();$('sm-status').textContent=ok?'Browser granted persistent storage.':'Browser did not grant persistent storage. Back up regularly.';await refreshStorageManager();}catch{$('sm-status').textContent='Persistent storage request is not available.';}};
+$('sm-retry').onclick=async()=>{await save();$('sm-status').textContent=unsavedSubject?'Changes remain unsaved. Download a backup before closing.':'Save completed.';await refreshStorageManager();};
+$('sm-backup').onclick=()=>{storageDialog.close();document.querySelector('.ds-open').click();$('ds-backup').click();};
