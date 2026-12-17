@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=ruled-lines-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=storage1" defer></script><script src="script.js?v=storage1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=overflow-scroll-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=storage1" defer></script><script src="script.js?v=overflow-scroll-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -15,8 +15,12 @@
       <div class="notebook" id="notebookPanel" role="tabpanel">
         <div class="binding" id="binding" aria-hidden="true"></div>
         <section class="paper" aria-label="Notebook paper">
-          <header class="paper-header"><input id="heading" type="text" aria-label="Notebook header" autocomplete="off" maxlength="160"></header>
-          <div class="ruled-paper"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div></div>
+          <header class="paper-header">
+            <div id="headingViewport" class="notebook-scroll-viewport"><input id="heading" type="text" aria-label="Notebook header" autocomplete="off" maxlength="160"></div>
+            <input id="headingScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook header horizontally" aria-controls="headingViewport" hidden>
+          </header>
+          <div id="notesScrollStrip" class="notes-scroll-strip" hidden><input id="notesScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook text horizontally" aria-controls="notesViewport"></div>
+          <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div></div>
         </section>
       </div>
       <nav class="page-navigation" aria-label="Notebook page navigation">

@@ -407,3 +407,40 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   line-height: 0 !important;
   vertical-align: baseline;
 }
+
+
+/* Overflow is a local view preference; never change the saved text styles. */
+@media screen {
+  .paper-header { position:relative; }
+  #headingViewport { flex:1 1 0; min-width:0; width:100%; }
+  #heading { width:var(--heading-display-width,100%); min-width:100%; max-width:none; flex-shrink:0; }
+  .notebook-scroll-viewport { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .notebook-scroll-viewport::-webkit-scrollbar { display:none; }
+  .paper-header:has(#headingScroll:not([hidden])) { height:auto; min-height:104px; flex-direction:column; justify-content:center; padding-bottom:3px; }
+  .paper-header:has(#headingScroll:not([hidden])) #headingViewport { flex:0 0 auto; }
+  #headingScroll { position:static; flex:0 0 auto; width:100%; }
+  .notes-scroll-strip { padding:0 24px 0 44px; background:var(--paper); }
+  .notebook-overflow-bar { display:block; appearance:none; -webkit-appearance:none; height:20px; min-width:0; width:100%; padding:0; margin:0; border:0; background:transparent; cursor:ew-resize; touch-action:pan-y; }
+  .notebook-overflow-bar::-webkit-slider-runnable-track { height:5px; border-radius:10px; background:#d5dce0; }
+  .notebook-overflow-bar::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:var(--scroll-thumb,32px); height:10px; margin-top:-2.5px; border-radius:10px; background:#607d8e; }
+  .notebook-overflow-bar::-moz-range-track { height:5px; border-radius:10px; background:#d5dce0; }
+  .notebook-overflow-bar::-moz-range-thumb { width:var(--scroll-thumb,32px); height:10px; border:0; border-radius:10px; background:#607d8e; }
+  .notebook-overflow-bar:focus-visible { outline:2px solid #476e91; outline-offset:1px; }
+  #notes, #notes :not(img) { overflow-wrap:normal; word-break:normal; hyphens:none; }
+  #notes, #notes:has(table) { overflow:visible; min-width:min-content; }
+  #notes img { max-width:min(100%,var(--notebook-content-width,100%)); }
+  #notes table.needs-horizontal-room { table-layout:auto; min-width:min-content; }
+  @media (max-width:540px) {
+    .paper-header:has(#headingScroll:not([hidden])) { min-height:88px; }
+    .notes-scroll-strip { padding-left:30px; padding-right:14px; }
+  }
+  @media (pointer:coarse) {
+    .notebook-overflow-bar { height:24px; }
+    .notebook-overflow-bar::-webkit-slider-thumb { height:13px; margin-top:-4px; }
+    .notebook-overflow-bar::-moz-range-thumb { height:13px; }
+  }
+}
+@media print {
+  .notebook-overflow-bar, .notes-scroll-strip { display:none !important; }
+  .notebook-scroll-viewport { overflow:visible; }
+}

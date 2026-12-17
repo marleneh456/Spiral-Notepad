@@ -339,7 +339,7 @@ function loadPage(page) {
   selectImage(null);
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
-  activeTabId=page.id; const sheet=activeSheet(); heading.value=sheet.heading; restoreHeaderStyle(sheet.headerStyle); notes.innerHTML=cleanHTML(sheet.html);
+  activeTabId=page.id; const sheet=activeSheet(); headingViewport.scrollLeft=0; notesViewport.scrollLeft=0; heading.value=sheet.heading; restoreHeaderStyle(sheet.headerStyle); notes.innerHTML=cleanHTML(sheet.html);
   setFontFamily(notes,sheet.noteFamily);
   for(const [el,value,isHeader] of [[heading,sheet.headerSize,true],[notes,sheet.noteSize,false]]){
     clearFontSize(el);const size=checkedFontSize(value,isHeader);if(size!==null)setFontSize(el,size);
@@ -403,6 +403,7 @@ function save() {
 async function flushSaves(){if(saveWorker)await saveWorker;if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
 function layout() {
   refreshHeaderHighlight();
+  refreshNotesOverflow();
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
   for(const img of notes.querySelectorAll('img')){const wrapper=img.parentElement;if(wrapper!==notes&&wrapper.tagName==='DIV'&&wrapper.childNodes.length===1){const h=img.getBoundingClientRect().height;const pad=Math.max(0,Math.ceil(h/step)*step-h);if(Math.abs(parseFloat(wrapper.style.paddingBottom||'0')-pad)>.1)wrapper.style.paddingBottom=pad+'px';}}
 
@@ -420,6 +421,7 @@ function layout() {
     table.style.marginBottom = gap + 'px';
   }
 
+  syncOverflowBar(notesViewport,notesScroll,notesScrollStrip);
   const needed = Math.max(0, Math.floor((notebook.offsetHeight - 16) / step));
   while (binding.childElementCount > needed) binding.lastElementChild.remove();
   while (binding.childElementCount < needed) {
@@ -540,7 +542,7 @@ document.addEventListener('selectionchange', () => { capture(); updateTools(); }
 notes.addEventListener('input', changed);
 notes.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
-heading.addEventListener('input', save);
+heading.addEventListener('input', () => { save(); if(heading.selectionEnd===heading.value.length && headingViewport.scrollWidth>headingViewport.clientWidth) headingViewport.scrollLeft=headingViewport.scrollWidth; });
 heading.addEventListener('focus',updateTools);
 heading.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.altKey&&['b','i'].includes(e.key.toLowerCase())){e.preventDefault();headerCommand(e.key.toLowerCase()==='b'?'bold':'italic');}});
 for (const b of document.querySelectorAll('.toolbox button:not(#download):not(#clear):not(#uploadMarkdown)')) b.addEventListener('pointerdown', e => { capture(); e.preventDefault(); });
@@ -797,8 +799,8 @@ markdownFile.addEventListener('change',async()=>{
 function exportMarkdownPage() {
   layout();
   const noteStyle = getComputedStyle(notes), headerStyle = getComputedStyle(heading),
-    headerBox = getComputedStyle(heading.parentElement), paperStyle = getComputedStyle(notes.closest('.paper')),
-    paperWidth = Math.ceil(notes.getBoundingClientRect().width);
+    headerBox = getComputedStyle(heading.closest('.paper-header')), paperStyle = getComputedStyle(notes.closest('.paper')),
+    paperWidth = Math.ceil(notesViewport.getBoundingClientRect().width);
   const body = document.createElement('div');
   body.dataset.spiralNotepadExport = '18';
   body.dataset.spiralTextFormat = '31';
@@ -1925,15 +1927,49 @@ textColorDialog.addEventListener('close',()=>{textColorContext=null;});
 
 
 // Marker formatting stays independent from foreground color and table fill.
+// View-only horizontal scrolling. These controls are outside the saved note HTML.
+const headingViewport=$('headingViewport'), headingScroll=$('headingScroll');
+const notesViewport=$('notesViewport'), notesScroll=$('notesScroll'), notesScrollStrip=$('notesScrollStrip');
+const headerMeasure=document.createElement('canvas').getContext('2d');
+function syncOverflowBar(view,bar,visibility=bar){
+  const max=Math.max(0,view.scrollWidth-view.clientWidth);
+  visibility.hidden=max<=1;
+  bar.max=String(max);bar.value=String(Math.round(view.scrollLeft));
+  const usable=bar.clientWidth||view.clientWidth;
+  const thumb=Math.max(28,Math.min(usable,usable*view.clientWidth/Math.max(1,view.scrollWidth)));
+  bar.style.setProperty('--scroll-thumb',`${thumb}px`);
+  bar.setAttribute('aria-valuetext',`${Math.round(max?100*view.scrollLeft/max:0)}%`);
+}
+for(const [view,bar,strip] of [[headingViewport,headingScroll,headingScroll],[notesViewport,notesScroll,notesScrollStrip]]){
+  view.addEventListener('scroll',()=>syncOverflowBar(view,bar,strip),{passive:true});
+  bar.addEventListener('input',()=>{view.scrollLeft=Number(bar.value);});
+  // A mouse drag on the scrollbar should not discard the editor's selection.
+  bar.addEventListener('mousedown',()=>capture());
+}
+function refreshNotesOverflow(){
+  const cs=getComputedStyle(notes);
+  const available=Math.max(0,notesViewport.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight));
+  notesViewport.style.setProperty('--notebook-content-width',`${available}px`);
+  // Keep existing desktop column geometry unless a complete word cannot fit.
+  for(const t of notes.querySelectorAll('table'))t.classList.remove('needs-horizontal-room');
+  for(const t of notes.querySelectorAll('table')){
+    if(getComputedStyle(t).tableLayout==='fixed'&&[...t.querySelectorAll('td,th')].some(c=>c.scrollWidth>c.clientWidth+1))t.classList.add('needs-horizontal-room');
+  }
+}
 function refreshHeaderHighlight(){
   const color=checkedTextColor(heading.style.backgroundColor);
   heading.style.setProperty('--header-highlight',color||'transparent');
-  if(!color||!heading.value){heading.style.setProperty('--header-highlight-width','0px');return;}
-  const cs=getComputedStyle(heading),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
-  if(ctx)ctx.font=`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const width=Math.min(heading.clientWidth,Math.ceil(ctx?ctx.measureText(heading.value).width:heading.value.length*parseFloat(cs.fontSize)*.6)+2);
-  heading.style.setProperty('--header-highlight-width',width+'px');
+  const cs=getComputedStyle(heading);
+  if(headerMeasure)headerMeasure.font=`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const textWidth=Math.ceil(headerMeasure?headerMeasure.measureText(heading.value).width:heading.value.length*parseFloat(cs.fontSize)*.6);
+  const available=headingViewport.clientWidth;
+  if(available>0){
+    const width=textWidth+6>available?textWidth+6:available;
+    heading.style.setProperty('--heading-display-width',`${width}px`);
+  }
+  heading.style.setProperty('--header-highlight-width',color&&heading.value?`${Math.min(heading.clientWidth,textWidth+2)}px`:'0px');
   heading.style.setProperty('--header-highlight-height',cs.lineHeight);
+  syncOverflowBar(headingViewport,headingScroll);
 }
 // Resolve nested highlights to leaf text runs so No highlight actually removes
 // a partial selection from an older highlight, rather than showing its parent.
