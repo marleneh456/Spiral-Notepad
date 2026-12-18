@@ -477,3 +477,10 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #selectionActions button[hidden] { display:none!important; }
 #selectionActions #copySelection { background:#dcebf5; }
 #selectionActions #copyWordsSelection { background:#f0f3f5; }
+
+/* PDF import choice, without changing the notebook or toolbar layout. */
+#pdfImportDialog { width:min(92vw,390px); max-height:85vh; overflow:auto; padding:20px; border:1px solid #9cabb8; border-radius:10px; color:#344454; background:#fbfaf6; }
+#pdfImportDialog::backdrop {background:#24344966;}
+#pdfImportDialog h3 {margin:0 0 8px;}
+#pdfImportDialog p {font-size:13px;line-height:1.4;margin:8px 0 14px;}
+#pdfImportDialog .wide {width:100%;}

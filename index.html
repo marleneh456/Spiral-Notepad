@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=unified-text-styles-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="script.js?v=cell-paste-row-column-choice-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=pdf-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=pdf-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -97,16 +97,27 @@
         <button class="wide" type="button" id="tableDesign"><span class="tool-icon" aria-hidden="true">▧</span> Table design</button>
       </section>
       <section class="tool-section file-tools"><h3>Notes</h3>
-        <button class="wide" id="uploadMarkdown" type="button"><svg class="tool-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg> Upload page (.md)</button>
-        <input id="markdownFile" type="file" accept=".md,.markdown,text/markdown" hidden>
-        <p id="importMessage" role="status" hidden></p>
-        <button class="wide primary" id="download" type="button">Download page (.md)</button>
+        <button class="wide" id="uploadMarkdown" type="button"><svg class="tool-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/></svg> Upload page (.pdf)</button>
+        <input id="markdownFile" type="file" accept=".pdf,application/pdf,.md,.markdown,text/markdown" hidden>
+        <p id="importMessage" role="status" aria-live="polite" hidden></p>
+        <button class="wide primary" id="download" type="button">Download page (.pdf)</button>
         <button class="wide danger" id="clear" type="button">Clear page</button>
         <p>Changes are saved on this device using IndexedDB when browser storage is available.</p>
       </section>
     </aside>
   </div>
 </main>
+<dialog id="pdfImportDialog" aria-labelledby="pdfImportTitle">
+  <form method="dialog">
+    <h3 id="pdfImportTitle">Open PDF</h3>
+    <p>Choose how to import this PDF into your notepad.</p>
+    <button type="submit" value="image" class="wide primary">Keep original appearance</button>
+    <p>Each PDF page becomes an image on a notebook page.</p>
+    <button type="submit" value="text" class="wide">Import editable text</button>
+    <p>Extracts text if available; tables, images and formatting may not transfer.</p>
+    <button type="submit" value="cancel" class="wide">Cancel</button>
+  </form>
+</dialog>
 <section id="tableMenu" class="table-menu" aria-label="Table tools" hidden>
   <div class="table-menu-heading"><strong>Insert table</strong><button type="button" id="closeTableMenu" aria-label="Close table tools">×</button></div>
   <div id="tableGrid" class="table-grid" aria-label="Choose table size"></div>

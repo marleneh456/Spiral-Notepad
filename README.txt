@@ -211,3 +211,14 @@ COPY A CELL AND ADD IT AS A ROW OR COLUMN
 - New rows align the copy with the destination column; new columns align it with the destination row. Other cells in the new row/column are empty. The existing cells and their formatting remain in place. Paste into existing cells retains the previous overwrite confirmation.
 - The native clipboard may be limited by a phone browser. The existing Copy cells and Paste copied or cut item tools use the same insertion choice and remain a fallback.
 - Copy the selection again after installing the update so that the new clipboard format is used. Replace index.html and script.js in the same GitHub Pages repository.
+
+LATEST UPDATE — PDF import and export
+- Download page (.pdf) creates a real Letter-size PDF of the current notebook page, with multiple PDF pages for longer notes. Text, tables, colors, highlights, paper lines and images are drawn in their notebook layout. The visible PDF is image-based (text does not become selectable in ordinary PDF readers); GIFs appear as a still frame.
+- The PDF also contains the original editable notebook page as an embedded JSON attachment. Upload that same PDF to restore editable text, tables, styles, highlights and original images. Printing/re-saving the PDF using another app may remove the attachment.
+- Upload page (.pdf) also accepts older .md backups. External PDFs give two choices: preserve their page appearance as images, or extract editable text (not OCR, and not a full formatting/table reconstruction). External multi-page PDFs create separate notebook pages; imports into an occupied page are inserted after it. File limit 64 MiB; external PDF limit 100 pages. Original notebook storage and device sync are unchanged.
+- Deploy ALL files and folders, including notebook-pdf.js and the pdfjs/ directory, to the same GitHub Pages repository. GitHub Pages serves the PDF reader's JavaScript modules and worker. Direct file:// opening may prevent PDF import due to browser module security restrictions; use the deployed HTTPS site for PDF import. No PDF is sent to a server.
+- PDF.js is Apache-2.0 licensed; see pdfjs/LICENSE and included resource licenses.
+
+PDF FULL-PAGE BACKGROUND UPDATE: PDF exports fill the entire Letter sheet with the original notebook paper color and ruled lines, including the margins and blank area below notes. Content remains at its existing scale and inset; early page breaks retain full paper backgrounds. PDF import and embedded editable page data are unchanged.
+
+FULL-BLEED PDF UPDATE: PDF pages now have zero outer PDF inset. Original notebook paper, including its header and ruled background, fills the entire Letter page; content retains its original proportions at full width. Deploy index.html and notebook-pdf-fullbleed.js together (and keep the other existing project files). Reload the website with Ctrl+F5 on Windows, then download a new PDF; old PDFs will not change.

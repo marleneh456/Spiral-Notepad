@@ -879,30 +879,62 @@ function parseMarkdownPage(source, filename) {
   for(const el of fragment.querySelectorAll('hr')) {const block=document.createElement('div');block.textContent='────────';el.replaceWith(block);}
   return {heading:title,html:cleanHTML(template.innerHTML),missingImages};
 }
+// PDFs created here carry the original editable notebook page. External PDFs
+// can be opened as page images or as editable extracted text.
+function choosePDFImport(){
+  const dialog=$('pdfImportDialog');
+  if(!dialog.showModal)return Promise.resolve(confirm('Keep the original PDF appearance as images? Choose Cancel for editable text.')?'image':'text');
+  dialog.returnValue='cancel';
+  return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue||'cancel'),{once:true});dialog.showModal();});
+}
+function sanitizePDFPage(page){
+  const template=document.createElement('template');template.innerHTML=cleanHTML(page.html);
+  let missingImages=0;
+  for(const img of template.content.querySelectorAll('img'))if(sourceBytes(img.getAttribute('src')||'')>IMAGE_LIMIT){img.replaceWith(document.createTextNode('[Image exceeds 10 MiB]'));missingImages++;}
+  return {heading:page.heading,html:template.innerHTML,headerSize:checkedFontSize(page.headerSize,true),headerStyle:safeHeaderStyle(page.headerStyle),noteSize:checkedFontSize(page.noteSize),noteFamily:checkedFontFamily(page.noteFamily),missingImages};
+}
 uploadMarkdown.addEventListener('click',()=>{markdownFile.value='';markdownFile.click();});
 markdownFile.addEventListener('change',async()=>{
   const file=markdownFile.files[0];if(!file)return;
   const message=$('importMessage');message.hidden=false;
-  const tab=activePage(), sheet=activeSheet();
-  if(!/\.(md|markdown)$/i.test(file.name)){message.textContent='Choose a Markdown (.md or .markdown) file.';return;}
-  // Bound unusually large files before parsing; normal exported pages fit.
-  if(file.size>64*1024*1024){message.textContent='This Markdown file is larger than 64 MiB. Split it into smaller pages first.';return;}
-  uploadMarkdown.disabled=true;message.textContent='Opening Markdown…';
-  try {
-    const imported=parseMarkdownPage(await file.text(),file.name);
+  const tab=activePage(),sheet=activeSheet(),isPDF=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
+  if(!isPDF&&!/\.(md|markdown)$/i.test(file.name)){message.textContent='Choose a PDF file, or an older Markdown backup.';return;}
+  if(file.size>64*1024*1024){message.textContent='This file is larger than 64 MiB. Split it into smaller files first.';return;}
+  uploadMarkdown.disabled=true;message.textContent='Opening '+(isPDF?'PDF':'Markdown backup')+'…';
+  let pdf;
+  try{
+    let imported=[],description='';
+    if(isPDF){
+      pdf=await NotebookPDF.openPDF(file);
+      const embedded=await NotebookPDF.readSource(pdf);
+      if(embedded){imported=[sanitizePDFPage(embedded)];description='Editable notebook page restored.';}
+      else{
+        if(pdf.numPages>100)throw new Error('PDF exceeds 100 pages. Split it into smaller documents first.');
+        const mode=await choosePDFImport();if(mode==='cancel'){message.textContent='Import canceled.';return;}
+        const title=file.name.replace(/\.pdf$/i,'');
+        for(let n=1;n<=pdf.numPages;n++){
+          message.textContent='Opening PDF page '+n+' of '+pdf.numPages+'…';
+          const result=await NotebookPDF.importPage(pdf,n,mode);
+          const h=pdf.numPages===1?title:title+' – '+n;
+          if(mode==='image')imported.push({heading:h,html:'<div><img src="'+result.image+'" alt="PDF page '+n+'" style="width:100%" data-image-align="center"></div>'});
+          else imported.push({heading:h,html:escapeHTML(result.text||'[No extractable text on this page. Import with Keep original appearance to view it.]').replace(/\n/g,'<br>')});
+        }
+        description=imported.length+' PDF page(s) imported '+(mode==='image'?'as images.':'as editable text.');
+      }
+    }else{imported=[parseMarkdownPage(await file.text(),file.name)];description='Markdown backup opened.';}
     if(activePage()!==tab||activeSheet()!==sheet){message.textContent='The active page changed. Please upload the file again.';return;}
     snapshotPage();
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table'));
-    const target={heading:imported.heading,html:imported.html,headerSize:imported.headerSize,headerStyle:imported.headerStyle,noteSize:imported.noteSize,noteFamily:imported.noteFamily};
-    if(occupied){tab.sheets.push(target);tab.sheetIndex=tab.sheets.length-1;}
-    else tab.sheets[tab.sheetIndex]=target;
-    loadPage(tab);
-    message.textContent=occupied?'Opened in a new page.':'Markdown page opened.';
-    if(imported.missingImages)message.textContent+=` ${imported.missingImages} image(s) could not be embedded; use Add image to restore them.`;
+    const targets=imported.map(({heading,html,headerSize,headerStyle,noteSize,noteFamily})=>({heading,html,headerSize,headerStyle,noteSize,noteFamily}));
+    const index=tab.sheetIndex+(occupied?1:0);
+    tab.sheets.splice(index,occupied?0:1,...targets);tab.sheetIndex=index;loadPage(tab);
+    message.textContent=description+(occupied?' Added after the current page.':'');
+    const missing=imported.reduce((sum,p)=>sum+(p.missingImages||0),0);
+    if(missing)message.textContent+=' '+missing+' image(s) exceeded the import limit.';
     if(saveWorker)await saveWorker;
     if(unsavedSubject)message.textContent+=' Could not save locally. Download the page before closing.';
-  }catch(err){console.error(err);message.textContent='Unable to open this Markdown file. Your existing notes were not replaced.';}
-  finally{uploadMarkdown.disabled=false;markdownFile.value='';}
+  }catch(err){console.error(err);message.textContent='Unable to open this file. '+(err.message||'')+' Your existing notes were not replaced.';}
+  finally{if(pdf)try{await pdf.destroy();}catch{} uploadMarkdown.disabled=false;markdownFile.value='';}
 });
 
 // Layout-preserving Markdown: retain the actual rich-text structure rather
@@ -982,12 +1014,19 @@ function exportMarkdownPage() {
   const encodeWhitespace=s=>s.replace(/\r/g,'&#13;').replace(/\n/g,'&#10;').replace(/\t/g,'&#9;');
   return encodeWhitespace(title.outerHTML)+'\n\n'+encodeWhitespace(body.outerHTML)+'\n';
 }
-$('download').addEventListener('click', () => {
-  const content=exportMarkdownPage();
-  const blob = new Blob([content], {type:'text/markdown;charset=utf-8'}), url = URL.createObjectURL(blob), a = document.createElement('a');
-  const name = heading.value.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').replace(/[. ]+$/g,'').slice(0,80);
-  const tab=activePage();const suffix=tab.sheets.length>1?`-page-${tab.sheetIndex+1}`:'';
-  a.href = url; a.download = `${name || pageLabel(tab).replace(/[^a-z0-9 _-]/gi,'-') || 'spiral-notes'}${suffix}.md`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),30000);
+$('download').addEventListener('click', async () => {
+  const button=$('download'),message=$('importMessage');button.disabled=true;message.hidden=false;message.textContent='Creating PDF…';
+  try{
+    const tab=activePage();snapshotPage();
+    const source={format:'spiral-notepad-pdf-1',page:{...activeSheet()}};
+    const name=heading.value.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').replace(/[. ]+$/g,'').slice(0,80);
+    const suffix=tab.sheets.length>1?'-page-'+(tab.sheetIndex+1):'';
+    const filename=(name||pageLabel(tab).replace(/[^a-z0-9 _-]/gi,'-')||'spiral-notes')+suffix+'.pdf';
+    const blob=await NotebookPDF.renderPDF(notes,heading,source,clone=>{for(const table of clone.querySelectorAll('table'))paintTable(table,true);});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    message.textContent='PDF ready. Upload this PDF to restore its editable notes.';
+  }catch(err){console.error(err);message.textContent='Could not create the PDF. Your notebook is unchanged.';}
+  finally{button.disabled=false;}
 });
 $('clear').addEventListener('click', () => {
   if ((heading.value || notes.innerText.trim() || notes.querySelector('table,img')) && !confirm('Clear the header and notes on this page only? This cannot be undone.')) return;
