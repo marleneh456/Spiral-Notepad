@@ -232,3 +232,5 @@ MOUSE AND TOUCH COMPATIBILITY UPDATE
 FAST PHONE TAB SCROLLING: Touch/pen swipes move the horizontal strip at twice finger distance and quick flicks coast smoothly with bounded momentum; a new touch, wheel or keyboard action stops coasting. Hold briefly then drag to reorder as before, with faster edge scrolling during touch reorder. Mouse and keyboard behavior stay unchanged; reduced-motion preferences disable the coasting animation.
 
 INSTANT PHONE TAB SCROLLBAR: The native phone tab scrollbar is replaced by a full-width direct-position slider when tabs overflow. Tap its track to jump to that position or drag its thumb from one end to the other to traverse every tab in one gesture. Direct tab swipes are now 3x finger distance, with faster flicks and edge scrolling. Desktop keeps its native scrollbar; touchscreens get the larger control. Tab order, notebook data, formatting and PDF behavior are unchanged.
+
+PHONE TAB LAYOUT UPDATE: The direct-position tab scrollbar now sits above the colored divider tabs. The tabs are directly adjacent to the notebook cover again. Laptop layout, scrollbar speed and all previous functionality are unchanged.
