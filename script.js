@@ -324,7 +324,8 @@ function refreshTabs(reveal = true) {
   $('tabColorPreview').style.backgroundColor=page.color;
   $('deleteTab').disabled=pages.length===1; refreshPageNavigation();
   const list=$('notebookTabs'), b=$('tab-'+page.id);
-  if(b && reveal && !tabGesture && !tabMomentumFrame){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
+  if(b && reveal && !tabGesture && !tabMomentumFrame && !tabBarGesture){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
+  syncTabScrollbar();
 }
 function snapshotPage() {
   const sheet=activeSheet(); if(!sheet)return;
@@ -1609,9 +1610,59 @@ notes.addEventListener('keydown',e=>{
 notes.addEventListener('input',clearTableSelection);
 // Tab controls and keyboard navigation.
 // Reorder the actual page objects by id, preserving every sheet and its formatting.
-const tabStrip=$('notebookTabs');
-let tabGesture=null, suppressTabClick=false, tabMomentumFrame=0;
-const TAB_SWIPE_GAIN=2.0, TAB_MAX_SPEED=3.8;
+const tabStrip=$('notebookTabs'),tabScrollbar=$('tabScrollbar');
+let tabGesture=null, suppressTabClick=false, tabMomentumFrame=0,tabBarGesture=null;
+const TAB_BAR_STEPS=10000,TAB_BAR_THUMB=36;
+function tabScrollLimit(){return Math.max(0,tabStrip.scrollWidth-tabStrip.clientWidth);}
+function syncTabScrollbar(){
+  const max=tabScrollLimit(),value=max?Math.round(TAB_BAR_STEPS*tabStrip.scrollLeft/max):0;
+  tabScrollbar.hidden=max<=1;
+  tabScrollbar.value=String(Math.max(0,Math.min(TAB_BAR_STEPS,value)));
+  tabScrollbar.setAttribute('aria-valuetext',Math.round(value/100)+'%');
+}
+function tabBarRatio(clientX,offset=0){
+  const r=tabScrollbar.getBoundingClientRect(),thumb=Math.min(TAB_BAR_THUMB,r.width),travel=Math.max(1,r.width-thumb);
+  return Math.max(0,Math.min(1,(clientX-offset-r.left-thumb/2)/travel));
+}
+function scrollTabsFromBar(clientX,offset=0){
+  tabStrip.scrollLeft=tabScrollLimit()*tabBarRatio(clientX,offset);
+  syncTabScrollbar();
+}
+function finishTabBar(e,update){
+  const g=tabBarGesture;if(!g||e.pointerId!==g.id)return;
+  if(update)scrollTabsFromBar(e.clientX,g.offset);
+  tabBarGesture=null;
+  try{if(tabScrollbar.hasPointerCapture(e.pointerId))tabScrollbar.releasePointerCapture(e.pointerId);}catch{}
+}
+// A direct full-range track: a tap or drag immediately maps to the entire
+// scrollable width, regardless of how many tabs are in the notebook.
+tabScrollbar.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0||tabScrollbar.hidden)return;
+  stopTabMomentum();cancelTabGesture();
+  const r=tabScrollbar.getBoundingClientRect(),thumb=Math.min(TAB_BAR_THUMB,r.width);
+  const center=r.left+thumb/2+(r.width-thumb)*(Number(tabScrollbar.value)/TAB_BAR_STEPS);
+  const offset=Math.abs(e.clientX-center)<=thumb/2?e.clientX-center:0;
+  tabBarGesture={id:e.pointerId,offset};
+  e.preventDefault();
+  try{tabScrollbar.setPointerCapture(e.pointerId);}catch{}
+  scrollTabsFromBar(e.clientX,offset);
+});
+tabScrollbar.addEventListener('pointermove',e=>{
+  if(tabBarGesture?.id!==e.pointerId)return;
+  e.preventDefault();scrollTabsFromBar(e.clientX,tabBarGesture.offset);
+},{passive:false});
+tabScrollbar.addEventListener('pointerup',e=>finishTabBar(e,true));
+tabScrollbar.addEventListener('pointercancel',e=>finishTabBar(e,false));
+tabScrollbar.addEventListener('lostpointercapture',e=>finishTabBar(e,false));
+tabScrollbar.addEventListener('input',()=>{
+  stopTabMomentum();tabStrip.scrollLeft=tabScrollLimit()*Number(tabScrollbar.value)/TAB_BAR_STEPS;
+  syncTabScrollbar();
+});
+tabStrip.addEventListener('scroll',syncTabScrollbar,{passive:true});
+window.addEventListener('resize',syncTabScrollbar,{passive:true});
+if(window.ResizeObserver)new ResizeObserver(syncTabScrollbar).observe(tabStrip);
+
+const TAB_SWIPE_GAIN=3.0, TAB_MAX_SPEED=5.5;
 function stopTabMomentum(){
   if(tabMomentumFrame)cancelAnimationFrame(tabMomentumFrame);
   tabMomentumFrame=0;
@@ -1663,7 +1714,7 @@ function tabAutoScroll(g){
   if(tabGesture!==g||g.mode!=='drag')return;
   const r=tabStrip.getBoundingClientRect(),edge=Math.min(52,r.width/4);
   if(g.y>=r.top-48&&g.y<=r.bottom+48){
-    const maxSpeed=g.touch?32:18,acceleration=g.touch?.58:.35;
+    const maxSpeed=g.touch?38:18,acceleration=g.touch?.72:.35;
     const speed=g.x<r.left+edge?-Math.min(maxSpeed,Math.max(0,(r.left+edge-g.x)*acceleration)):g.x>r.right-edge?Math.min(maxSpeed,Math.max(0,(g.x-r.right+edge)*acceleration)):0;
     if(speed){tabStrip.scrollLeft+=speed;updateTabDrop(g);}
   }
@@ -1731,7 +1782,7 @@ tabStrip.addEventListener('contextmenu',e=>{if(tabGesture?.touch||e.target.close
 tabStrip.addEventListener('dragstart',e=>e.preventDefault());
 tabStrip.addEventListener('wheel',stopTabMomentum,{passive:true});
 tabStrip.addEventListener('keydown',stopTabMomentum);
-window.addEventListener('blur',cancelTabGesture);
+window.addEventListener('blur',()=>{cancelTabGesture();if(tabBarGesture)finishTabBar({pointerId:tabBarGesture.id},false);});
 $('addTab').addEventListener('click',()=>{
   snapshotPage(); const number=tabSerial+1; const page=newPage('Tab '+number,tabPalette[(number-1)%tabPalette.length]);
   const index=pages.findIndex(p=>p.id===activeTabId);
