@@ -7,3 +7,6 @@
 .app-name .offline[data-sync-state="synced"]{background:#d8eddf;color:#245c3c}
 .app-name .offline[data-sync-state="syncing"]{background:#dceafb;color:#264b78}
 .app-name .offline[data-sync-state="conflict"]{background:#fff0d6;color:#7d4c13}
+
+#ds-dialog progress{display:block;width:100%;height:12px;accent-color:#287da1;margin:8px 0}
+#ds-dialog .ds-direction button{background:#e4edf8;color:#183a64}

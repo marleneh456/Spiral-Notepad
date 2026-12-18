@@ -1,3 +1,7 @@
+FAST RESTORE AND DEVICE SYNC UPDATE
+===================================
+Back up both devices, close old tabs, and follow SYNC-SETUP.md. Use Upload This Device on the authoritative laptop copy, then Download GitHub Copy on the phone. The IndexedDB format now stores separate sheets and includes a background backup reader. Older JSON backups are still supported.
+
 IMPORTANT STORAGE UPGRADE — READ FIRST
 - If a page shows the old storage-full warning, download that page (.md) before refreshing. Unsaved content cannot be recovered from the ZIP or migrated from browser storage.
 - Back up all saved notebooks before updating. Close other old-version notebook tabs on both devices.
