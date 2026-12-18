@@ -1,3 +1,32 @@
+DRAWING AND SHAPES UPDATE
+-------------------------
+Choose a shape from the Shape menu, then press and drag across the canvas
+with a mouse, finger or stylus. Choose the border color using Color and the
+border thickness using Size. For closed shapes, enable Fill and pick a
+separate fill color, or leave Fill off for a transparent interior. The menu
+includes lines, arrows, rectangles, squares, circles, ovals, triangles,
+diamonds, pentagons, hexagons, stars and hearts. Undo or redo a shape
+the same way as a pen stroke. Shapes become part of the drawing image once
+placed; they are not separately movable objects. Copy/paste, saving, and
+opening older drawings for editing work the same as before.
+
+In Notebook tools > Drawing, tap Add drawing. Draw with the mouse, finger
+or stylus. Choose any color using the color picker and adjust brush size.
+Pen, Eraser, Undo, Redo and Clear are available. Insert drawing saves a
+transparent PNG on the selected notebook page using existing image storage.
+Tap a drawing to select it; Edit drawing opens it again without changing the
+original until Save drawing. Drawings use the existing image size/alignment
+tool, offline backups, PDF export and device sync.
+
+Computer: Select a drawing and press Ctrl+C / Command+C. Place the cursor
+on another page and press Ctrl+V / Command+V. In the drawing editor use the
+same shortcuts, or use Copy drawing / Paste drawing. Phone: tap the drawing
+and use Copy drawing, then use Notebook tools > Drawing > Paste drawing
+(or Paste copied or cut item in Insert). Native paste works when the browser
+allows image or rich-text clipboard access; the in-app buttons work without
+system clipboard permission. Copy and paste reuse entire drawings, not selected
+individual strokes. A copied drawing is stored locally on the device.
+ 
 FAST RESTORE AND DEVICE SYNC UPDATE
 ===================================
 Back up both devices, close old tabs, and follow SYNC-SETUP.md. Use Upload This Device on the authoritative laptop copy, then Download GitHub Copy on the phone. The IndexedDB format now stores separate sheets and includes a background backup reader. Older JSON backups are still supported.

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=tab-scroll-above-7"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=fast-restore-4" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=drawing-shapes-2"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=drawing-1" defer></script><script src="notebook-drawing.js?v=2" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -81,6 +81,12 @@
         <div class="tool-grid two"><button type="button" data-command="outdent" title="Remove one tab before selected text (Shift+Tab)" aria-keyshortcuts="Shift+Tab">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent" title="Insert one tab before selected text (Tab)" aria-keyshortcuts="Tab">⇥ <span>Increase indent</span></button></div>
         <p class="indent-hint">Select text, then press Tab or Shift+Tab. Only the selection start is indented.</p>
       </section>
+      <section class="tool-section drawing-tools"><h3>Drawing</h3>
+        <button class="wide" type="button" id="addDrawing"><span class="tool-icon" aria-hidden="true">✎</span> Add drawing</button>
+        <button class="wide" type="button" id="editDrawing" disabled>Edit selected drawing</button>
+        <button class="wide" type="button" id="pasteDrawing">Paste drawing</button>
+        <p class="indent-hint">Draw with a mouse, finger or stylus. Tap a saved drawing to copy it, then paste on any page.</p>
+      </section>
       <section class="tool-section"><h3>Insert</h3>
         <button class="wide" type="button" id="addImage" aria-describedby="imageLimitWarning"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg> Add image</button>
         <button class="wide" type="button" id="pasteImage" aria-describedby="pasteImageHint"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="m7 19 4-4 3 3 3-4"/></svg> Paste image</button>
@@ -108,6 +114,60 @@
     </aside>
   </div>
 </main>
+<dialog id="drawingDialog" aria-labelledby="drawingTitle">
+  <div class="drawing-header"><h2 id="drawingTitle">Add drawing</h2><button type="button" id="drawingCancel" aria-label="Close drawing">×</button></div>
+  <div class="drawing-controls">
+    <label class="drawing-color-label">Color <input id="drawingColor" type="color" value="#25364a" aria-label="Custom drawing color"></label>
+    <label class="drawing-width-label">Size <input id="drawingWidth" type="range" min="1" max="48" value="5" aria-label="Brush size"><output id="drawingWidthValue">5 px</output></label>
+    <div class="drawing-buttons" role="group" aria-label="Drawing tools">
+      <button type="button" id="drawingPen" aria-pressed="true">Pen</button>
+      <button type="button" id="drawingEraser" aria-pressed="false">Eraser</button>
+      <button type="button" id="drawingUndo" disabled>Undo</button>
+      <button type="button" id="drawingRedo" disabled>Redo</button>
+      <button type="button" id="drawingClear">Clear</button>
+    </div>
+  </div>
+  <div class="drawing-shape-controls">
+    <label class="drawing-shape-label" for="drawingShape">Shape</label>
+    <select id="drawingShape" aria-label="Choose a drawing shape">
+      <option value="">Choose shape</option>
+      <optgroup label="Lines and arrows">
+        <option value="line">Line</option>
+        <option value="arrow">Arrow</option>
+        <option value="double-arrow">Double arrow</option>
+      </optgroup>
+      <optgroup label="Basic shapes">
+        <option value="rectangle">Rectangle</option>
+        <option value="rounded-rectangle">Rounded rectangle</option>
+        <option value="square">Square</option>
+        <option value="ellipse">Oval</option>
+        <option value="circle">Circle</option>
+        <option value="triangle">Triangle</option>
+        <option value="right-triangle">Right triangle</option>
+        <option value="diamond">Diamond</option>
+        <option value="pentagon">Pentagon</option>
+        <option value="hexagon">Hexagon</option>
+      </optgroup>
+      <optgroup label="Other shapes">
+        <option value="star">Star</option>
+        <option value="heart">Heart</option>
+      </optgroup>
+    </select>
+    <div class="drawing-fill-controls" id="drawingFillControls" hidden>
+      <label class="drawing-fill-label"><input id="drawingFill" type="checkbox"> Fill</label>
+      <label class="drawing-fill-label" id="drawingFillColorLabel" hidden>Fill color <input id="drawingFillColor" type="color" value="#a9d4f5" aria-label="Custom shape fill color"></label>
+    </div>
+    <span class="indent-hint" id="drawingShapeHint">Choose a shape, then drag to resize it.</span>
+  </div>
+  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw using a mouse, touch or pen."></canvas></div>
+  <div class="drawing-clipboard">
+    <button type="button" id="drawingCopy">Copy drawing</button>
+    <button type="button" id="drawingPaste">Paste drawing</button>
+    <span class="indent-hint">Ctrl/⌘ + C / V or tap the buttons.</span>
+  </div>
+  <p id="drawingStatus" role="status" aria-live="polite"></p>
+  <div class="dialog-actions"><button type="button" id="drawingCancelBottom">Cancel</button><button class="primary" type="button" id="drawingInsert">Insert drawing</button></div>
+</dialog>
 <dialog id="pdfImportDialog" aria-labelledby="pdfImportTitle">
   <form method="dialog">
     <h3 id="pdfImportTitle">Open PDF</h3>
@@ -315,6 +375,6 @@
     <div class="dialog-actions highlight-actions"><button type="button" id="cancelHighlight">Cancel</button><button type="button" id="removeHighlight">No highlight</button><button class="primary" type="submit" id="applyHighlight">Apply highlight</button></div>
   </form>
 </dialog>
-<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected cells or table with design (Ctrl+C or Command+C for a full-cell selection)">Copy cells</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
+<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
 <button id="backToTop" type="button" aria-label="Back to top" title="Back to top" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg><span>Back to top</span></button>
 </body></html>
