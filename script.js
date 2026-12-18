@@ -42,15 +42,18 @@ function subjectURL(id, name){
   url.hash = id === 'main' ? '' : new URLSearchParams({notepad:id,subject:name}).toString();
   return url.href;
 }
+const subjectInfoCache=new Map();
 function listSubjects(){
   const entries = [];
   try {
-    for(const [key,raw] of store.entries()){
+    const records=store.entries();for(const k of subjectInfoCache.keys())if(!records.has(k))subjectInfoCache.delete(k);
+    for(const [key,raw] of records){
       if(key!==mainStorageKey && !key?.startsWith(subjectPrefix))continue;
       const id=key===mainStorageKey?'main':key.slice(subjectPrefix.length);
       if(id===subjectId || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || isDeleted(id))continue;
-      try { const data=JSON.parse(raw); if(!data || typeof data!=='object')continue;
-        entries.push({id,name:normalSubject(data.subjectName || (id==='main'?'Main notepad':'Untitled notepad')),updatedAt:data.updatedAt});
+      try { let info=subjectInfoCache.get(key);
+        if(!info||info.raw!==raw){const data=JSON.parse(raw);if(!data||typeof data!=='object')continue;info={raw,id,name:normalSubject(data.subjectName||(id==='main'?'Main notepad':'Untitled notepad')),updatedAt:data.updatedAt};subjectInfoCache.set(key,info);}
+        entries.push({id,name:info.name,updatedAt:info.updatedAt});
       }catch{}
     }
   }catch{}
@@ -366,7 +369,7 @@ function restore() {
     for(const p of data.pages) {
       if(!p||typeof p.id!=='string'||!/^page-\d+$/.test(p.id)||seen.has(p.id))continue;
       seen.add(p.id); tabSerial=Math.max(tabSerial,Number(p.id.slice(5)));
-      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?cleanHTML(x.html):'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{}),...(checkedFontFamily(x.noteFamily)?{noteFamily:checkedFontFamily(x.noteFamily)}:{})}));
+      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?x.html:'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{}),...(checkedFontFamily(x.noteFamily)?{noteFamily:checkedFontFamily(x.noteFamily)}:{})}));
       if(!sheets.length)sheets.push({heading:'',html:''});
       pages.push({id:p.id,label:typeof p.label==='string'&&p.label.trim()?p.label:'Header',color:validColor(p.color)?p.color:tabPalette[0],sheets,sheetIndex:Number.isInteger(p.sheetIndex)?Math.max(0,Math.min(sheets.length-1,p.sheetIndex)):0});
     }
@@ -3241,22 +3244,39 @@ document.addEventListener('selectionchange',()=>{
 });
 
 const bootReady=(async()=>{
-  try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();changed();configureSubjects();window.addEventListener('resize',layout);if(window.ResizeObserver)new ResizeObserver(layout).observe(notebook);if(document.fonts)document.fonts.ready.then(layout);workspace.inert=false;}
+  try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();configureSubjects();window.addEventListener('resize',layout);if(window.ResizeObserver)new ResizeObserver(layout).observe(notebook);if(document.fonts)document.fonts.ready.then(layout);workspace.inert=false;}
   catch(err){storageFailure=err;status.textContent='Could not open notebook storage. Your previous data has not been intentionally removed. Reload or check browser storage permissions.';console.error(err);workspace.inert=false;heading.disabled=true;notes.contentEditable='false';document.querySelectorAll('.toolbox button,.page-navigation button').forEach(b=>b.disabled=true);}
 })();
 
 // Sync all notepad subjects, including deletion markers. No other site storage is read.
+let parsedSyncRecords=new Map(), cachedSyncSnapshot=null;
+function sameStoredEntries(a,b){return a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v);}
+function sameNotebookValue(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a),other=Object.keys(b);
+ return keys.length===other.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameNotebookValue(a[k],b[k]));
+}
 window.syncAdapter={
  id:'spiral-notepad',
  async snapshot(){
-   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');await flushSaves();
-   const entries={};
-   for(const [k,raw] of await store.refresh()){
-     if(k.startsWith(deletedPrefix)){entries[k]='1';continue;}
-     const data=JSON.parse(raw);delete data.updatedAt;entries[k]=data;
-   }
-   return {entries};
+   return (await this.capture()).data;
  },
+ async capture(){
+   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');await flushSaves();
+   const before=await store.refresh();
+   if(cachedSyncSnapshot&&sameStoredEntries(before,cachedSyncSnapshot.before))return cachedSyncSnapshot;
+   const entries={},records=new Map();
+   for(const [k,raw] of before){
+     let entry=parsedSyncRecords.get(k);
+     if(!entry||entry.raw!==raw){
+       const data=k.startsWith(deletedPrefix)?'1':JSON.parse(raw);if(typeof data==='object')delete data.updatedAt;entry={raw,data};
+     }
+     records.set(k,entry);entries[k]=entry.data;
+   }
+   parsedSyncRecords=records;return cachedSyncSnapshot={before,data:{entries}};
+ },
+ async unchanged(s){await flushSaves();return sameStoredEntries(s.before,await store.refresh());},
  async backupSnapshot(){
    await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');if(saveWorker)await saveWorker;
    const entries={};for(const [k,raw] of await store.refresh()){if(k.startsWith(deletedPrefix))entries[k]='1';else{const v=JSON.parse(raw);delete v.updatedAt;entries[k]=v;}}
@@ -3275,18 +3295,29 @@ window.syncAdapter={
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
  interacting(){return !!tabGesture||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog')||document.activeElement===heading||notes.contains(document.activeElement);},
- async apply(data,expected,canonical){
+ async apply(data,expected,{preserveNavigation=false,progress=()=>{}}={}){
    this.validate(data);await bootReady;await flushSaves();
    syncApplying=true;workspace.inert=true;
    try{
-     const before=await store.refresh(),next=new Map(),entries={};
-     for(const [k,raw] of before){if(k.startsWith(deletedPrefix))entries[k]='1';else{const v=JSON.parse(raw);delete v.updatedAt;entries[k]=v;}}
-     if(canonical({entries})!==expected)throw Error('Local notebook changed during sync.');
-     for(const [k,v] of Object.entries(data.entries)){
-       const old=before.get(k);let same=false;try{if(k.startsWith(deletedPrefix))same=old==='1';else if(old){const o=JSON.parse(old);delete o.updatedAt;same=canonical(o)===canonical(v);}}catch{}
-       next.set(k,same?old:k.startsWith(deletedPrefix)?'1':JSON.stringify({...v,updatedAt:new Date().toISOString()}));
+     const before=expected.before,next=new Map(),now=new Date().toISOString();
+     const entries=Object.entries(data.entries);
+     for(let i=0;i<entries.length;i++){
+       const [k,v]=entries[i],old=before.get(k),prior=expected.data.entries[k];
+       if(k.startsWith(deletedPrefix)){next.set(k,'1');continue;}
+       // Navigation is device-specific. Preserve the currently selected tab/page
+       // when receiving cloud edits, but use the saved selection on backup restore.
+       let value=v;
+       if(preserveNavigation&&prior&&typeof prior==='object'){
+         const selected=new Map(prior.pages.map(p=>[p.id,p.sheetIndex]));
+         value={...v,activeTabId:v.pages.some(p=>p.id===prior.activeTabId)?prior.activeTabId:v.activeTabId,
+           pages:v.pages.map(p=>({...p,sheetIndex:Math.max(0,Math.min(p.sheets.length-1,selected.get(p.id)??p.sheetIndex??0))}))};
+       }
+       if(prior&&sameNotebookValue(prior,value))next.set(k,old);
+       else{const json=JSON.stringify(value);next.set(k,json.slice(0,-1)+',"updatedAt":'+JSON.stringify(now)+'}');}
+       progress(i+1,entries.length);if(i%4===0)await new Promise(r=>setTimeout(r,0));
      }
      await store.replace(before,next);
+     cachedSyncSnapshot=null;parsedSyncRecords.clear();
      if(isDeleted()||(!next.has(storageKey)&&before.has(storageKey))){externalChange=true;deletedHere=true;markDeletedElsewhere();refreshSubjectList();status.textContent='Synced: this notepad no longer exists. Open another saved notepad.';return;}
      if(next.has(storageKey)&&next.get(storageKey)!==before.get(storageKey)){
        pages=[];activeTabId='';tabSerial=0;lastStoredRaw=null;lastPayload='';externalChange=false;unsavedSubject=false;deletedHere=false;
@@ -3294,6 +3325,7 @@ window.syncAdapter={
      }
      refreshSubjectList();
    }finally{syncApplying=false;workspace.inert=false;}
+
  }
 
 };

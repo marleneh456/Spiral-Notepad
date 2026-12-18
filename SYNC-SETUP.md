@@ -1,39 +1,45 @@
-# Spiral Notepad — IndexedDB storage upgrade and Device Sync
+# Spiral Notepad — storage and incremental device sync
 
-## Before updating (important)
+## Important: protect your existing notes first
 
-1. If a page currently shows the storage-full warning, use **Download page (.md)** before refreshing or closing it. An image that failed to save is not present in the old stored notebook. The upgrade cannot recover data that was never saved.
-2. Back up saved notebooks using Device Sync → Download Local Backup, if available. If that fails, download your important pages individually. Keep backups private.
-3. Close all other old-version Spiral Notepad tabs and windows on both devices before updating. Do not clear browser/site data, change your Pages URL, or delete your private repository.
+1. On your **laptop and phone**, use Device Sync → **Download Local Backup**. Keep both JSON backups private. If a device has an unsaved-storage warning, download its unsaved pages individually as well.
+2. Close all old Spiral Notepad tabs/windows on both devices before updating. Do not clear your browser/site data, change the website URL, or delete your private data repository.
+3. Identify which device currently has the most complete notes. If both contain unique edits, keep both backups and reconcile those edits before choosing a version. The app will not silently overwrite two independently edited versions.
 
-## Deploy the update
+## Install the update
 
-Extract the ZIP and replace the website files in your existing PUBLIC Spiral Notepad repository (including the new `notebook-storage.js`). Keep your existing `.git` folder. Commit and push to the same GitHub Pages source branch and directory as before. No build step, server, subscription, package install or new GitHub repository is needed. Wait for GitHub Pages deployment to finish and open the same HTTPS website URL. Refresh each device so the new version loads. The asset URLs include a new version parameter to reduce stale-cache problems.
+Extract this ZIP. Copy the **contents** of its Spiral-Notepad folder over your existing website files in the same public GitHub Pages project. Keep your existing .git directory; the ZIP intentionally does not contain Git history. Commit and push the changed files to GitHub. Wait for the site deployment to finish, then reload the **same URL** on the laptop and phone. Confirm both devices now show "Automatic sync (15 seconds)" inside Device Sync.
 
-On first load, the app copies existing Spiral Notepad localStorage records into its own IndexedDB database in one transaction. Only after a successful copy are the corresponding old records removed from localStorage. Other applications' storage is not changed. The migration marker prevents a later import of stale old records. Check your saved subjects, pages and formatting before reconnecting. If a page was downloaded because of a prior storage error, use Upload page (.md) to recover it as appropriate.
+No new repository, access token, installation or build step is required. The existing IndexedDB database, notebook keys and backup format are unchanged. The original migration from old localStorage records is still supported. A revision marker lets the app skip full database reads when records are unchanged. The app opens the active page first and sanitizes other page HTML only when displayed.
 
-## Storage Manager
+## Connect your devices
 
-Open Notebook tools → Storage Manager. It displays the amount of serialized notebook data and the browser's estimate of origin-wide usage and quota (other apps on the same GitHub Pages origin may be included). Protect storage requests browser persistence if supported; browsers may decline. Download all notepads creates a private JSON backup. Retry local save attempts to save the current page again if an error occurred. Wait for the “Saved on this device” status before closing. Safari may not always show a warning when a tab is closed.
+1. Open the updated website on the device with the most complete notebook and choose Device Sync. Connect to your existing PRIVATE GitHub data repository (for example, username/spiral-notepad-data) with the same valid fine-grained GitHub token (Contents read/write). GitHub Pages must be disabled for the private data repository; your public website repo is separate.
+2. Click **Sync Now** and wait for "Synced to GitHub" or "Up to date". If the two versions differ, choose **Keep this device** only when you are certain this version is the one to publish and you have backed up both devices.
+3. Open the updated website on the other device, connect to the same data repository and tap **Sync Now**. If a conflict appears and the laptop is confirmed to have the complete uploaded copy, choose **Use GitHub copy**. Wait for "Synced from GitHub" or "Up to date".
+4. Keep **Automatic sync (15 seconds)** enabled. The app checks for remote changes while open, visible and connected, including after returning to the tab or coming back online. If you are actively editing, it waits before replacing visible notes with a remote version; finish editing and tap Sync Now if needed.
 
-IndexedDB allows much more local storage than localStorage, but quotas vary by browser, device, free disk space and browsing mode. The app allows individual images up to 10 MiB and Markdown imports up to 64 MiB. GIF and image data remain embedded in the existing document format without automatic quality loss. Very large notebooks may take longer to load or sync, especially on phones. Clearing browser data can delete IndexedDB data; maintain backups.
+For security, the access token is kept in memory rather than stored permanently. Reconnect after a page reload or reopening the website. Sync is not a background service when the app is closed.
 
-## Existing Device Sync configuration
+## Restore from a backup
 
-Use your existing private repository `YOUR-USERNAME/website-apps-data` with GitHub Pages disabled, and your existing valid fine-grained access token authorized for Contents read/write. You do not need another token or repository. The site asks for the token again after reopening; it is held in memory only. Never put it in the public source code. If you are configuring for the first time, initialize the private repository with a README and use a token restricted to that repository.
+- Device Sync → Restore Backup accepts the existing Spiral Notepad JSON backup format. Wait while the file is read, validated and stored in IndexedDB. It commits the restored records atomically; a failed write does not intentionally replace a partial notebook.
+- Restore changes this device only, and temporarily pauses automatic synchronization. Click **Sync Now** after restore. If a conflict appears, compare your backups before choosing which version to keep. Automatic sync resumes after a successful check if it was enabled before restore. You can also explicitly re-enable it with the checkbox.
+- A backup restores its saved tab/page selection. Ordinary cloud downloads preserve your current selected tab/page where it still exists. Navigation alone does not produce content conflicts.
+- If restoring a different set of notepads removes the currently opened notepad, use the saved notepad list to open a restored one.
+- Speed varies with browser memory, device performance, notebook size, images and network. Large single-page content will still need to be processed when opened.
 
-1. Connect the laptop first; make sure its latest notes are present and saved locally. Use Device Sync → Sync Now.
-2. Update and open the new version on your iPhone, then connect to the same private repository. If a conflict is shown, back up both devices before choosing the version to keep. Verify the synced notebooks before discarding backups.
-3. Sync runs every 30 seconds while the site is visible, connected, and not editing. Offline edits are saved locally; reopening the site itself offline still depends on browser caching. There is no background sync when the app is closed.
+## What changed in storage and synchronization
 
-## Larger synchronization snapshots
+- Removed the former **96 MiB total serialized notebook sync limit**. The new version-3 format keeps a compact root manifest in the existing spiral-notepad/data.json and stores individually compressed page content in immutable, SHA-256-verified chunks of up to 4 MiB under spiral-notepad/chunks/. There is no fixed total-notebook byte cap in the v3 protocol; browser memory/quota, GitHub repository limits, and a 24 MiB manifest limit still apply.
+- Sync reuses page hashes already present at the remote and verifies downloaded chunks before replacing local storage. Only changed pages need transfer in the usual case. The first migration/upload or download can still take longer.
+- Switching tabs or pages does not count as cloud content editing. Tab labels, ordering, colors, notes, images and formatting are still synchronized. Compression is lossless; images are not resized or re-encoded.
+- Old version-1 and version-2 GitHub data and version-1 local JSON backups remain readable. Update both devices before publishing a v3 manifest: the older application cannot read it.
+- The app uses atomic local IndexedDB writes and GitHub's file SHA for conflict checks. Simultaneous edits on two devices can still require you to choose a copy. Always keep backups of unique edits; this version does not automatically merge conflicting content.
+- Local storage capacity is controlled by each browser. Storage Manager → Protect storage requests browser persistence (not guaranteed). Do not clear site data. The original per-image/import size limits remain.
+- Old chunks and Git history remain in your private repository and may accumulate. Do not delete chunks manually. Deleting an item from the notebook does not erase its Git history.
+- Other applications on the same GitHub Pages origin and their data are unchanged.
 
-- Spiral Notepad continues to use `spiral-notepad/data.json`. Old version-1 snapshots are supported. Up to 24 MiB, the existing single-file format remains in use. Larger snapshots use a version-2 manifest and immutable, SHA-256-verified 4 MiB chunks under `spiral-notepad/chunks/`. The manifest is published only after all chunks are present and local content is rechecked. GitHub file SHA checks protect against concurrent changes. A missing or corrupt chunk aborts download without replacing local data.
-- The new synchronization limit is 96 MiB of serialized snapshot data, including base64 image overhead. Local IndexedDB storage and JSON backup are not capped by this sync limit. Actual browser memory and GitHub service limits still apply. Large syncs may take multiple requests and time; do not close the tab until they finish.
-- Update BOTH devices before using chunked sync. Older code cannot read the new version-2 manifest. Sticker Book and Digital Sticky Notes are unchanged and retain their own formats.
-- The private repository retains old chunks and commit history. Deleting data locally does not erase its Git history. Storage and API rate limits still apply, and old chunks may accumulate over time. Do not manually delete chunk files referenced by a current manifest.
-- Conflicting versions require a choice, not automatic merging. A successful pull atomically updates local IndexedDB records; another window may need to reload. Unsaved current content can be included in a local backup, but must be saved or resolved before it can be synced.
+## Verification
 
-## Verification and limitations
-
-JavaScript syntax checks and isolated Chromium tests using simulated IndexedDB, localStorage and GitHub API responses passed legacy-data migration, rich formatting, more than 6 MiB of saved content, Storage Manager, roughly 28 MiB chunked upload/download, conflict handling and JavaScript runtime checks. Browser navigation to test origins was blocked by the test environment; real IndexedDB persistence, live GitHub authentication/deployment and physical iPhone Safari have not been verified. No guarantee of zero future storage or network errors is possible. The live GitHub site and private repository have not been changed by this ZIP.
+All three modified JavaScript files passed Node syntax checks. A simulated GitHub repository and notebook adapter successfully uploaded and downloaded a notebook with over 105 MiB of serialized page content, detected navigation-only changes without uploading, transferred only one newly edited page, preserved competing edits until an explicit conflict choice, read older version-1 snapshots, restored an existing-format backup, and resumed automatic sync after a successful sync. The test used highly compressible synthetic content. Live GitHub authentication, actual browser IndexedDB persistence, physical iPhone Safari, and network performance were not tested in this environment. Browser limits and GitHub service limits still apply. No live website or private repository was modified.

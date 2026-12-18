@@ -4,7 +4,7 @@ IMPORTANT STORAGE UPGRADE — READ FIRST
 - Deploy all files to the same existing public GitHub Pages repository and URL. Keep your existing .git folder. Do not clear site data.
 - Saved localStorage notebooks migrate automatically on first open. The old notebook entries are removed only after their copy has committed to IndexedDB. Other apps' data is untouched.
 - Wait for "Saved on this device" before closing a page. Open Notebook tools > Storage Manager for estimated browser usage, persistence request, backup and retry.
-- Local storage capacity is determined by the browser. Per-image limit: 10 MiB. Device Sync limit: 96 MiB of serialized data (including encoded images); local backup is not subject to that sync limit.
+- Local storage capacity is determined by the browser. Per-image limit: 10 MiB. Device Sync uses compressed, incremental page chunks with no fixed total-notebook size cap; browser memory, storage quota, GitHub limits and the manifest size still apply. Local backup uses the existing JSON format.
 - Update both devices before reconnecting sync. Your existing private repository and valid token still work. See SYNC-SETUP.md for details.
 
 SPIRAL NOTEPAD — Version 33 (IndexedDB storage upgrade)

@@ -4,7 +4,9 @@
 window.notebookStorage = (() => {
   const main='spiral-notepad-v1', marker='@migration-v1';
   const isKey=k=>typeof k==='string'&&(k===main||k.startsWith(main+':subject:')||k.startsWith(main+':deleted:'));
-  let db, cache=new Map(), channel;
+  let db, cache=new Map(), channel, cacheRevision=null;
+  const revisionKey='@storage-revision-v2';
+  const touch=s=>s.put(globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random(),revisionKey);
   const listeners=new Set();
   const emit=()=>{for(const fn of listeners)try{fn();}catch(e){console.error(e);}};
   const announce=()=>{try{channel?.postMessage('changed');}catch{}};
@@ -24,20 +26,30 @@ window.notebookStorage = (() => {
   });}
   const filtered=all=>new Map([...all].filter(([k])=>isKey(k)));
   const same=(a,b)=>a.size===b.size&&[...a].every(([k,v])=>b.has(k)&&b.get(k)===v);
-  async function refresh(){cache=await transact('readonly',(_,all)=>filtered(all));return new Map(cache);}
+  async function refresh(force=false){
+    // A tiny revision read avoids copying the entire IndexedDB on every sync tick.
+    const result=await new Promise((resolve,reject)=>{
+      const tx=db.transaction('notebooks','readonly'),s=tx.objectStore('notebooks'),r=s.get(revisionKey);
+      let next,revision;tx.onabort=()=>reject(tx.error||Error('Notebook read failed.'));
+      r.onsuccess=()=>{revision=r.result??null;if(!force&&revision!==null&&revision===cacheRevision)return;
+        const keys=s.getAllKeys(),values=s.getAll();values.onsuccess=()=>{next=filtered(new Map(keys.result.map((k,i)=>[k,values.result[i]])));};
+      };tx.oncomplete=()=>resolve({next,revision});
+    });
+    if(result.next){cache=result.next;cacheRevision=result.revision;}return new Map(cache);
+  }
   async function init(){
     db=await open();db.onversionchange=()=>db.close();
     const old=new Map();try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(isKey(k))old.set(k,localStorage.getItem(k));}}catch{}
     const migrated=await transact('readwrite',(s,all)=>{
-      if(all.has(marker))return false;
+      if(all.has(marker)){if(!all.has(revisionKey))touch(s);return false;}
       for(const [k,v] of old)if(v!==null&&!all.has(k)){s.put(v,k);all.set(k,v);}
-      s.put('done',marker);return true;
+      s.put('done',marker);touch(s);return true;
     });
     // Only remove the exact migrated values after the transaction committed.
     // Never clear the origin or unrelated applications' storage.
-    await refresh();
+    await refresh(true);
     if(migrated)for(const [k,v] of old)try{if(cache.get(k)===v&&localStorage.getItem(k)===v)localStorage.removeItem(k);}catch{}
-    if(typeof BroadcastChannel==='function'){channel=new BroadcastChannel('spiral-notepad-idb-v1');channel.onmessage=()=>refresh().then(emit).catch(()=>{});}
+    if(typeof BroadcastChannel==='function'){channel=new BroadcastChannel('spiral-notepad-idb-v1');channel.onmessage=()=>refresh(true).then(emit).catch(()=>{});}
     window.addEventListener('focus',()=>refresh().then(emit).catch(()=>{}));
     return migrated;
   }
@@ -48,23 +60,24 @@ window.notebookStorage = (() => {
       const tx=db.transaction('notebooks','readwrite'),s=tx.objectStore('notebooks');let reason;
       tx.oncomplete=resolve;tx.onabort=()=>reject(reason||tx.error||Error('Notebook save failed.'));
       const old=s.get(key),deleted=s.get(deletedKey);
-      deleted.onsuccess=()=>{try{if((old.result??null)!==expected||deleted.result!==undefined)throw Error('This notepad changed or was deleted in another window.');s.put(value,key);}catch(e){reason=e;tx.abort();}};
+      deleted.onsuccess=()=>{try{if((old.result??null)!==expected||deleted.result!==undefined)throw Error('This notepad changed or was deleted in another window.');s.put(value,key);touch(s);}catch(e){reason=e;tx.abort();}};
     });
-    cache.set(key,value);announce();
+    cache.set(key,value);cacheRevision=null;announce();
   }
   async function remove(key,deletedKey,expected){
     cache=await transact('readwrite',(s,all)=>{
       if((all.get(key)??null)!==expected||all.has(deletedKey))throw Error('This notepad changed in another window.');
-      s.put('1',deletedKey);s.delete(key);all.set(deletedKey,'1');all.delete(key);return filtered(all);
-    });announce();
+      s.put('1',deletedKey);s.delete(key);touch(s);all.set(deletedKey,'1');all.delete(key);return filtered(all);
+    });cacheRevision=null;announce();
   }
   async function replace(before,next){
     cache=await transact('readwrite',(s,all)=>{
       if(!same(filtered(all),before))throw Error('Another notepad changed during sync. Try again.');
       for(const k of before.keys())if(!next.has(k))s.delete(k);
       for(const [k,v] of next)if(before.get(k)!==v)s.put(v,k);
+      touch(s);
       return new Map(next);
-    });announce();
+    });cacheRevision=null;announce();
   }
   // App-only clipboard. The key is deliberately outside isKey(), so it is
   // never included in notebook backups, sync snapshots or subject listings.
