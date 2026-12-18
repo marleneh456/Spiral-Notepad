@@ -324,7 +324,7 @@ function refreshTabs(reveal = true) {
   $('tabColorPreview').style.backgroundColor=page.color;
   $('deleteTab').disabled=pages.length===1; refreshPageNavigation();
   const list=$('notebookTabs'), b=$('tab-'+page.id);
-  if(b && reveal && !tabGesture){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
+  if(b && reveal && !tabGesture && !tabMomentumFrame){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
 }
 function snapshotPage() {
   const sheet=activeSheet(); if(!sheet)return;
@@ -1610,7 +1610,27 @@ notes.addEventListener('input',clearTableSelection);
 // Tab controls and keyboard navigation.
 // Reorder the actual page objects by id, preserving every sheet and its formatting.
 const tabStrip=$('notebookTabs');
-let tabGesture=null, suppressTabClick=false;
+let tabGesture=null, suppressTabClick=false, tabMomentumFrame=0;
+const TAB_SWIPE_GAIN=2.0, TAB_MAX_SPEED=3.8;
+function stopTabMomentum(){
+  if(tabMomentumFrame)cancelAnimationFrame(tabMomentumFrame);
+  tabMomentumFrame=0;
+}
+function startTabMomentum(velocity){
+  stopTabMomentum();
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||Math.abs(velocity)<.12)return;
+  let speed=Math.max(-TAB_MAX_SPEED,Math.min(TAB_MAX_SPEED,velocity)),last=performance.now(),position=tabStrip.scrollLeft;
+  function tick(now){
+    const dt=Math.min(40,Math.max(0,now-last));last=now;
+    const limit=Math.max(0,tabStrip.scrollWidth-tabStrip.clientWidth);
+    position=Math.max(0,Math.min(limit,position+speed*dt));
+    tabStrip.scrollLeft=position;
+    speed*=Math.exp(-dt/170);
+    if(Math.abs(speed)<.045||position<=0||position>=limit){tabMomentumFrame=0;return;}
+    tabMomentumFrame=requestAnimationFrame(tick);
+  }
+  tabMomentumFrame=requestAnimationFrame(tick);
+}
 function moveNotebookTab(id, index){
   const from=pages.findIndex(p=>p.id===id);
   if(from<0||!Number.isInteger(index)||index<0||index>=pages.length||from===index)return false;
@@ -1624,6 +1644,7 @@ function clearTabDropMarker(){
   for(const el of tabStrip.querySelectorAll('.tab-drop-before,.tab-drop-after'))el.classList.remove('tab-drop-before','tab-drop-after');
 }
 function cancelTabGesture(){
+  stopTabMomentum();
   const g=tabGesture;if(!g)return;
   tabGesture=null;clearTimeout(g.hold);cancelAnimationFrame(g.frame);
   clearTabDropMarker();g.button.classList.remove('tab-dragging');tabStrip.classList.remove('tab-reordering');
@@ -1642,7 +1663,8 @@ function tabAutoScroll(g){
   if(tabGesture!==g||g.mode!=='drag')return;
   const r=tabStrip.getBoundingClientRect(),edge=Math.min(52,r.width/4);
   if(g.y>=r.top-48&&g.y<=r.bottom+48){
-    const speed=g.x<r.left+edge?-Math.min(18,Math.max(0,(r.left+edge-g.x)*.35)):g.x>r.right-edge?Math.min(18,Math.max(0,(g.x-r.right+edge)*.35)):0;
+    const maxSpeed=g.touch?32:18,acceleration=g.touch?.58:.35;
+    const speed=g.x<r.left+edge?-Math.min(maxSpeed,Math.max(0,(r.left+edge-g.x)*acceleration)):g.x>r.right-edge?Math.min(maxSpeed,Math.max(0,(g.x-r.right+edge)*acceleration)):0;
     if(speed){tabStrip.scrollLeft+=speed;updateTabDrop(g);}
   }
   g.frame=requestAnimationFrame(()=>tabAutoScroll(g));
@@ -1654,10 +1676,11 @@ function startTabDrag(g){
   updateTabDrop(g);g.frame=requestAnimationFrame(()=>tabAutoScroll(g));
 }
 tabStrip.addEventListener('pointerdown',e=>{
+  stopTabMomentum();
   const b=e.target.closest('.notebook-tab');
   if(!b||e.button!==0||!e.isPrimary||tabGesture||!storageReady||syncApplying)return;
   suppressTabClick=false;
-  const g={button:b,id:b.dataset.page,pointerId:e.pointerId,touch:e.pointerType!=='mouse',startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,scroll:tabStrip.scrollLeft,mode:'pending',index:pages.findIndex(p=>p.id===b.dataset.page),hold:0,frame:0};
+  const g={button:b,id:b.dataset.page,pointerId:e.pointerId,touch:e.pointerType!=='mouse',startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,scroll:tabStrip.scrollLeft,velocity:0,lastX:e.clientX,lastMove:performance.now(),mode:'pending',index:pages.findIndex(p=>p.id===b.dataset.page),hold:0,frame:0};
   tabGesture=g;try{b.setPointerCapture(e.pointerId);}catch{}
   // On touchscreens, swipe immediately to scroll, or hold briefly to reorder.
   if(g.touch&&pages.length>1)g.hold=setTimeout(()=>startTabDrag(g),300);
@@ -1666,7 +1689,7 @@ tabStrip.addEventListener('pointermove',e=>{
   const g=tabGesture;if(!g||g.pointerId!==e.pointerId)return;
   g.x=e.clientX;g.y=e.clientY;
   const dx=g.x-g.startX,dy=g.y-g.startY;
-  if(g.mode==='pending'&&Math.hypot(dx,dy)>8){
+  if(g.mode==='pending'&&Math.hypot(dx,dy)>(g.touch?5:8)){
     clearTimeout(g.hold);
     if(g.touch){
       suppressTabClick=true;
@@ -1674,7 +1697,15 @@ tabStrip.addEventListener('pointermove',e=>{
       g.mode='scroll';
     }else if(pages.length>1)startTabDrag(g);
   }
-  if(g.mode==='scroll'){e.preventDefault();tabStrip.scrollLeft=g.scroll-dx;}
+  if(g.mode==='scroll'){
+    e.preventDefault();
+    const now=performance.now(),dt=Math.max(1,now-g.lastMove);
+    const v=Math.max(-TAB_MAX_SPEED,Math.min(TAB_MAX_SPEED,-(g.x-g.lastX)*TAB_SWIPE_GAIN/dt));
+    g.velocity=dt>100?v:g.velocity*.25+v*.75;g.lastX=g.x;g.lastMove=now;
+    tabStrip.scrollLeft=Math.max(0,Math.min(tabStrip.scrollWidth-tabStrip.clientWidth,g.scroll-dx*TAB_SWIPE_GAIN));
+    // Rebase at either edge so reversing direction responds immediately.
+    if(tabStrip.scrollLeft<=0||tabStrip.scrollLeft>=tabStrip.scrollWidth-tabStrip.clientWidth){g.scroll=tabStrip.scrollLeft;g.startX=g.x;}
+  }
   if(g.mode==='drag'){e.preventDefault();updateTabDrop(g);}
 },{passive:false});
 tabStrip.addEventListener('pointerup',e=>{
@@ -1683,10 +1714,12 @@ tabStrip.addEventListener('pointerup',e=>{
   if(g.mode==='drag'){g.x=e.clientX;g.y=e.clientY;updateTabDrop(g);}
   const drop=g.mode==='drag'&&g.y>=rect.top-48&&g.y<=rect.bottom+48;
   const tap=g.touch&&g.mode==='pending';
+  const fling=g.touch&&g.mode==='scroll'&&performance.now()-g.lastMove<100?g.velocity:0;
   if(g.mode!=='pending'||tap)suppressTabClick=true;
   cancelTabGesture();
   if(drop)moveNotebookTab(g.id,g.index);
   else if(tap)switchTab(g.id);
+  else if(fling)startTabMomentum(fling);
 });
 for(const event of ['pointercancel','lostpointercapture'])tabStrip.addEventListener(event,e=>{
   if(tabGesture?.pointerId===e.pointerId){suppressTabClick=true;cancelTabGesture();}
@@ -1696,6 +1729,8 @@ tabStrip.addEventListener('click',e=>{
 },true);
 tabStrip.addEventListener('contextmenu',e=>{if(tabGesture?.touch||e.target.closest('.notebook-tab'))e.preventDefault();});
 tabStrip.addEventListener('dragstart',e=>e.preventDefault());
+tabStrip.addEventListener('wheel',stopTabMomentum,{passive:true});
+tabStrip.addEventListener('keydown',stopTabMomentum);
 window.addEventListener('blur',cancelTabGesture);
 $('addTab').addEventListener('click',()=>{
   snapshotPage(); const number=tabSerial+1; const page=newPage('Tab '+number,tabPalette[(number-1)%tabPalette.length]);

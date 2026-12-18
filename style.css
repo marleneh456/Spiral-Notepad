@@ -511,3 +511,6 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   .notebook-overflow-bar::-moz-range-thumb { height:24px; }
   .toolbox input:not([type="range"]), .toolbox select, dialog input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]), dialog select { font-size:16px; }
 }
+
+/* Fast tab flicks use direct offsets, not delayed smooth scrolling. */
+.notebook-tabs { scroll-behavior:auto; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; }
