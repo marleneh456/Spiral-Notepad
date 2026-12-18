@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=pdf-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=pdf-1" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=touch-mouse-4"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=unified-text-styles-1" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=touch-mouse-4" defer></script><script src="device-sync.js?v=storage1" defer></script><link rel="stylesheet" href="device-sync.css?v=storage1">
 </head>
 <body>
 <main class="workspace">
@@ -49,7 +49,7 @@
           <button type="button" data-command="underline" aria-label="Underline" title="Underline (Ctrl+U or Command+U)"><u class="symbol">U</u><span>Underline</span></button>
           <button type="button" data-command="strikeThrough" aria-label="Strikethrough" title="Strikethrough (Ctrl+Shift+X or Command+Shift+X)"><s class="symbol">S</s><span>Strike</span></button>
         </div>
-        <p class="indent-hint">Select words, cells or a whole table. Shortcuts: Ctrl/⌘ + B, I, U; Ctrl/⌘ + Shift + X for strike.</p>
+        <p class="indent-hint">Select words with a mouse or touch selection handles. For cells, use a mouse drag or Table → Edit table → Select. Shortcuts: Ctrl/⌘ + B, I, U; Ctrl/⌘ + Shift + X for strike.</p>
         <button class="wide" type="button" id="textSize"><svg class="tool-icon text-size-icon" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 20 8.5 4 15 20M4.5 14h8M21 4v16m-3.5-12.5L21 4l3.5 3.5m-7 9L21 20l3.5-3.5"/></svg><span>Text size</span></button>
         <button class="wide" type="button" id="fontFamily"><span class="tool-icon">Aa</span> Font family</button>
         <button class="wide" type="button" id="textColor"><span class="tool-icon text-color-icon">A</span> Text color</button>
@@ -131,7 +131,7 @@
     </div>
     <button type="button" class="table-menu-item table-category" data-category="select" aria-expanded="false" aria-controls="table-select">Select <span>›</span></button>
     <div class="table-submenu" id="table-select" hidden>
-      <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button><button type="button" data-table-action="select-rows">Rows…</button><button type="button" data-table-action="select-columns">Columns…</button>
+      <button type="button" data-table-action="select-cell">Cell</button><button type="button" data-table-action="select-range">Cell range…</button><button type="button" data-table-action="select-table">Table</button><button type="button" data-table-action="select-column">Column</button><button type="button" data-table-action="select-row">Row</button><button type="button" data-table-action="select-rows">Rows…</button><button type="button" data-table-action="select-columns">Columns…</button>
     </div>
     <button type="button" id="copyTable" class="table-menu-item" title="Copy the entire table with its design">Copy table <span aria-hidden="true">⧉</span></button>
     <button type="button" id="duplicateTable" class="table-menu-item" data-table-action="duplicate-table" title="Copy the entire table below the original">Duplicate table <span aria-hidden="true">⧉</span></button>

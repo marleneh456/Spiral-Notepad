@@ -131,6 +131,7 @@ function configureSubjects(){
   window.addEventListener('beforeunload',e=>{if(unsavedSubject&&!deletedHere){e.preventDefault();e.returnValue='';}});
 }
 let savedRange = null, dialogType = '';
+let editorHold = null, editorTarget = 'notes', pendingTouchEditor = null;
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function validURL(s) { return /^(https?:\/\/|mailto:)/i.test(s.trim()); }
 function explicitAlignment(el) {
@@ -337,6 +338,7 @@ function snapshotPage() {
 }
 function loadPage(page) {
   hideLinkPreview();
+  releaseEditorHold();editorTarget='notes';pendingTouchEditor=null;
   selectImage(null);
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
@@ -435,12 +437,58 @@ function changed() {
   count.textContent = `${n} ${n === 1 ? 'word' : 'words'}`; layout(); save(); updateTools();
 }
 function inNotes(range) { return range && notes.contains(range.startContainer) && notes.contains(range.endContainer); }
-function capture() { const sel = window.getSelection(); if (sel.rangeCount && inNotes(sel.getRangeAt(0))) savedRange = sel.getRangeAt(0).cloneRange(); }
+// Editor selection is independent of a button, dialog or scrollbar taking
+// focus. Never replace a remembered range with the browser's incidental
+// collapsed selection while the user operates controls outside the paper.
+function holdIsCurrent(){return !!editorHold&&editorHold.sheet===activeSheet();}
+function headerIsTarget(){return document.activeElement===heading||(holdIsCurrent()&&editorHold.target==='header');}
+function editorRange(){
+  if(holdIsCurrent())return inNotes(savedRange)?savedRange:null;
+  const sel=window.getSelection();
+  return sel?.rangeCount&&inNotes(sel.getRangeAt(0))?sel.getRangeAt(0):inNotes(savedRange)?savedRange:null;
+}
+function refreshRememberedHighlight(){
+  // This is a view-only highlight, not a change to the document's colors.
+  if(!globalThis.CSS?.highlights||!globalThis.Highlight)return;
+  CSS.highlights.delete('notepad-remembered');
+  if(holdIsCurrent()&&editorHold.target==='notes'&&inNotes(savedRange)&&!savedRange.collapsed&&!selectedCells.length&&!selectedImage&&savedRange.toString()){
+    CSS.highlights.set('notepad-remembered',new Highlight(savedRange.cloneRange()));
+  }
+}
+function releaseEditorHold(){editorHold=null;globalThis.CSS?.highlights?.delete('notepad-remembered');}
+function capture() {
+  if(holdIsCurrent())return;
+  const sel=window.getSelection();
+  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))){savedRange=sel.getRangeAt(0).cloneRange();}
+}
+function holdEditorSelection(){
+  if(holdIsCurrent())return;
+  if(document.activeElement===heading)editorTarget='header';
+  else if(notes.contains(document.activeElement))editorTarget='notes';
+  capture();editorHold={sheet:activeSheet(),target:editorTarget};refreshRememberedHighlight();
+}
 function restoreSelection() {
   const remembered = inNotes(savedRange) ? savedRange.cloneRange() : null;
+  releaseEditorHold();editorTarget='notes';
   notes.focus({preventScroll:true}); const sel = window.getSelection(); const r = remembered || document.createRange();
   if (!remembered) { r.selectNodeContents(notes); r.collapse(false); }
   sel.removeAllRanges(); sel.addRange(r);
+}
+// Pointer capture phase runs before the browser transfers focus. Touch taps
+// use native click activation; mouse-only formatting buttons may retain focus.
+document.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary)return;
+  if(e.target===heading||notes.contains(e.target)){
+    releaseEditorHold();editorTarget=e.target===heading?'header':'notes';
+  }else {holdEditorSelection();pendingTouchEditor=null;}
+},true);
+document.addEventListener('focusin',e=>{
+  if(e.target===heading||notes.contains(e.target)){releaseEditorHold();editorTarget=e.target===heading?'header':'notes';}
+  else if(e.target.closest?.('.toolbox, #tableMenu, #selectionActions, .notebook-overflow-bar, #backToTop, dialog'))holdEditorSelection();
+});
+for(const el of [notes,heading]){
+  el.addEventListener('keydown',()=>{releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
+  el.addEventListener('input',()=>{releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
 }
 const textAlignCommands = {justifyLeft:'left', justifyCenter:'center', justifyRight:'right'};
 const textBlockSelector = 'div,p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,[data-text-alignment]';
@@ -516,7 +564,7 @@ const inlineStyleCommands = new Set(['bold','italic','underline','strikeThrough'
 function formattingCells(){return selectedCells.filter(c=>notes.contains(c));}
 function formattingSelection(){
   const cells=formattingCells();
-  const sel=window.getSelection(),range=sel?.rangeCount&&inNotes(sel.getRangeAt(0))?sel.getRangeAt(0):savedRange;
+  const range=editorRange();
   return {cells,kind:selectedKind,anchor:cellAnchor,range:inNotes(range)?range.cloneRange():null};
 }
 function formattingParts(ctx){
@@ -546,6 +594,7 @@ function isInlineStyle(n,name){
   return explicitDecorations(n.nodeType===3?n:{parentElement:n}).has(name==='underline'?'underline':'line-through');
 }
 function restoreFormattingSelection(ctx,result){
+  releaseEditorHold();editorTarget='notes';
   if(ctx.cells.length){const cells=ctx.cells.filter(c=>notes.contains(c));if(cells.length){notes.focus({preventScroll:true});markCells(cells,cells.includes(ctx.anchor)?ctx.anchor:cells[0],ctx.kind);return;}}
   if(result&&inNotes(result)){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
 }
@@ -612,14 +661,13 @@ function styleShortcut(e){
   return ({x:'strikeThrough',s:'strikeThrough',l:'justifyLeft',e:'justifyCenter',r:'justifyRight','7':'insertOrderedList','8':'insertUnorderedList','&':'insertOrderedList','*':'insertUnorderedList'})[key]||null;
 }
 function updateTools() {
-  if(document.activeElement===heading){
+  if(headerIsTarget()){
     const st=getComputedStyle(heading);
     const state={bold:Number(st.fontWeight)>=600,italic:st.fontStyle!=='normal',strikeThrough:st.textDecorationLine.includes('line-through'),underline:st.textDecorationLine.includes('underline'),justifyCenter:true,justifyLeft:false,justifyRight:false};
     for(const b of document.querySelectorAll('[data-command]'))if(b.dataset.command in state)b.setAttribute('aria-pressed',String(state[b.dataset.command]));
     return;
   }
-  const sel = window.getSelection(); if (!sel.rangeCount || !inNotes(sel.getRangeAt(0))) return;
-  const range = sel.getRangeAt(0);
+  const range=editorRange();if(!inNotes(range))return;
   const runs = range.collapsed ? [] : selectedTextRuns(range);
   const nodes = runs.length ? runs.map(r=>r.first.parentElement) : [(range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement)];
   const context=formattingSelection(),parts=formattingParts(context);
@@ -631,7 +679,7 @@ function updateTools() {
   }
 }
 function command(name, value = null) {
-  if(document.activeElement===heading && headerCommand(name))return;
+  if(headerIsTarget() && headerCommand(name))return;
   const ctx=formattingSelection();
   if(inlineStyleCommands.has(name)&&applyInlineStyle(name,ctx))return;
   if(applyCellCommand(name,value,ctx))return;
@@ -657,9 +705,9 @@ heading.addEventListener('focus',updateTools);
 heading.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name&&inlineStyleCommands.has(name)){e.preventDefault();headerCommand(name);}});
 notes.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name){e.preventDefault();e.stopImmediatePropagation();capture();command(name);}},true);
 notes.addEventListener('beforeinput',e=>{const name=({formatBold:'bold',formatItalic:'italic',formatUnderline:'underline',formatStrikeThrough:'strikeThrough'})[e.inputType];if(name&&e.cancelable&&!e.isComposing){e.preventDefault();capture();command(name);}},true);
-for (const b of document.querySelectorAll('.toolbox button:not(#download):not(#clear):not(#uploadMarkdown)')) b.addEventListener('pointerdown', e => { capture(); e.preventDefault(); });
+for (const b of document.querySelectorAll('.toolbox button:is([data-command],#removeFormat,#textSize,#fontFamily,#textColor,#textHighlight,#link,#table,#tableDesign,#resizeImage,#addImage,#pasteImage,#pasteCutItem)')) b.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)e.preventDefault();});
 for (const b of document.querySelectorAll('[data-command]')) b.addEventListener('click', () => command(b.dataset.command));
-$('removeFormat').addEventListener('click', () => { if(document.activeElement===heading){headerCommand('removeFormat');return;} const cell=cellAt(savedRange?.startContainer)||formattingCells()[0];command('removeFormat');if(!cell)command('formatBlock','p'); });
+$('removeFormat').addEventListener('click', () => { if(headerIsTarget()){headerCommand('removeFormat');return;} const cell=cellAt(savedRange?.startContainer)||formattingCells()[0];command('removeFormat');if(!cell)command('formatBlock','p'); });
 function openDialog(type) {
   hideLinkPreview();
   capture(); dialogType = type; $('dialogTitle').textContent = type === 'link' ? 'Insert link' : 'Insert table';
@@ -1034,7 +1082,7 @@ $('clear').addEventListener('click', () => {
 });
 // Notepad-style table picker and contextual table editing.
 const tableMenu = $('tableMenu'), tableButton = $('table'), tableGrid = $('tableGrid');
-let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null, explicitTableRange = null, preservedTouchSelection = null;
+let activeCell = null, selectedCells = [], selectedKind = '', cellAnchor = null, explicitTableRange = null, preservedTouchSelection = null, rangeSelectionAnchor = null;
 let tableInsertionRange = null, gridGesture = null, lastGridTouch = null;
 // Keep the chosen cell while the menu itself has focus (especially on touch).
 let tableMenuCell = null;
@@ -1066,11 +1114,12 @@ function isBlankTableCell(cell){
 }
 function currentCell() {
   const s = window.getSelection();
+  if(holdIsCurrent())return selectedCells.find(c=>notes.contains(c))||cellAt(savedRange?.startContainer)||(activeCell&&notes.contains(activeCell)?activeCell:null);
   return cellAt(s.anchorNode) || selectedCells.find(c=>notes.contains(c)) || (activeCell && notes.contains(activeCell) ? activeCell : null);
 }
 function clearTableSelection() {
   for (const cell of selectedCells) cell.classList.remove('table-selected');
-  selectedCells = []; selectedKind = ''; cellAnchor = null; explicitTableRange = null; preservedTouchSelection=null;
+  selectedCells = []; selectedKind = ''; cellAnchor = null; explicitTableRange = null; preservedTouchSelection=null;rangeSelectionAnchor=null;
   refreshSelectionActions();
 }
 function rectangularCells(a,b) {
@@ -1106,8 +1155,7 @@ function selectNativeTableRange(){
 }
 function sameSelectionRange(a,b){return a&&b&&a.startContainer===b.startContainer&&a.startOffset===b.startOffset&&a.endContainer===b.endContainer&&a.endOffset===b.endOffset;}
 function nativeTableObject(includePartial=false){
-  const sel=window.getSelection();if(!sel?.rangeCount||sel.isCollapsed)return null;
-  const r=sel.getRangeAt(0);if(!inNotes(r))return null;
+  const r=editorRange();if(!inNotes(r)||r.collapsed)return null;
   // A browser selection around a table or cell is already structural.
   if(r.startContainer===r.endContainer&&r.startContainer.nodeType===1&&r.endOffset===r.startOffset+1){
     const node=r.startContainer.childNodes[r.startOffset];if(node?.tagName==='TABLE')return {kind:'table',node};
@@ -1137,18 +1185,19 @@ function nativeTableObject(includePartial=false){
 }
 function focusCell(cell) {
   if (!cell || !notes.contains(cell)) return;
-  notes.focus({preventScroll:true});
+  releaseEditorHold();editorTarget='notes';notes.focus({preventScroll:true});
   const r = document.createRange(); r.selectNodeContents(cell); r.collapse(true);
   const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
   activeCell = cell; savedRange = r.cloneRange();
 }
 function positionTableMenu() {
   if (tableMenu.hidden) return;
-  const r = tableButton.getBoundingClientRect(), w = tableMenu.offsetWidth;
-  const left = r.left >= w + 20 && window.innerWidth > 650 ? r.left - w - 8 : Math.min(r.left, window.innerWidth - w - 8);
-  const h = tableMenu.offsetHeight;
-  tableMenu.style.left = `${Math.max(8,left)}px`;
-  tableMenu.style.top = `${Math.max(8,Math.min(r.top,window.innerHeight - h - 8))}px`;
+  const view=window.visualViewport,r=tableButton.getBoundingClientRect(),vx=view?.offsetLeft||0,vy=view?.offsetTop||0,vw=view?.width||window.innerWidth,vh=view?.height||window.innerHeight;
+  tableMenu.style.maxWidth=Math.max(120,vw-16)+'px';tableMenu.style.maxHeight=Math.max(120,vh-16)+'px';
+  const w=tableMenu.offsetWidth,h=tableMenu.offsetHeight;
+  const left=r.left>=vx+w+20&&vw>650?r.left-w-8:Math.min(r.left,vx+vw-w-8);
+  tableMenu.style.left=Math.max(vx+8,left)+'px';
+  tableMenu.style.top=Math.max(vy+8,Math.min(r.top,vy+vh-h-8))+'px';
 }
 function setExpanded(button, panel, open) { button.setAttribute('aria-expanded',String(open)); panel.hidden = !open; }
 function resetCategories() {
@@ -1245,9 +1294,18 @@ for(const b of tableMenu.querySelectorAll('[data-category]')) b.addEventListener
 document.addEventListener('pointerdown', e=>{if(!tableMenu.contains(e.target)&&!tableButton.contains(e.target)) closeTableMenu();});
 document.addEventListener('keydown', e=>{if(e.key==='Escape'){closeTableMenu();clearTableSelection();}});
 window.addEventListener('resize',positionTableMenu);window.addEventListener('scroll',positionTableMenu,{passive:true});
+window.visualViewport?.addEventListener('resize',positionTableMenu);window.visualViewport?.addEventListener('scroll',positionTableMenu,{passive:true});
 let blankCellDrag=null;
 notes.addEventListener('pointerdown',e=>{
   const cell=cellAt(e.target);
+  if(rangeSelectionAnchor&&cell?.closest('table')===rangeSelectionAnchor.closest('table')){blankCellDrag=null;return;}
+  if(e.pointerType==='touch'||e.pointerType==='pen'){
+    pendingTouchEditor={cell,range:inNotes(savedRange)?savedRange.cloneRange():null,sheet:activeSheet(),image:selectedImage,x:e.clientX,y:e.clientY,moved:false,id:e.pointerId};
+    if(cell&&selectedCells.includes(cell))preservedTouchSelection={cell,started:performance.now()};
+    else preservedTouchSelection=null;
+    blankCellDrag=null;return;
+  }
+  pendingTouchEditor=null;
   // Long-pressing an already selected row/column must not clear the app
   // selection before the phone's native Copy menu has a chance to open.
   if((e.pointerType==='touch'||e.pointerType==='pen'||e.button===2)&&cell&&selectedCells.includes(cell)){
@@ -1295,8 +1353,32 @@ notes.addEventListener('pointerup',e=>{
   const kind=axis||(cells.length===all?(dims.rows===1?'row':dims.cols===1?'column':'table'):'cells');
   focusCell(start.cell);markCells(cells,start.cell,kind);
 });
-notes.addEventListener('pointercancel',()=>{blankCellDrag=null;});
+notes.addEventListener('pointermove',e=>{
+  const touch=pendingTouchEditor;if(touch?.id===e.pointerId&&Math.hypot(e.clientX-touch.x,e.clientY-touch.y)>8)touch.moved=true;
+},{passive:true});
+notes.addEventListener('pointercancel',()=>{
+  blankCellDrag=null;const touch=pendingTouchEditor;pendingTouchEditor=null;
+  // A native pan cancels the pointer. Keep the remembered highlight rather
+  // than treating the pan as an instruction to change/delete a selection.
+  if(touch?.moved&&touch.sheet===activeSheet()&&inNotes(touch.range)&&!touch.range.collapsed){
+    const sel=window.getSelection();
+    if(!sel?.rangeCount||sel.isCollapsed){savedRange=touch.range;editorHold={sheet:activeSheet(),target:'notes'};refreshRememberedHighlight();}
+  }
+});
 notes.addEventListener('click',e=>{
+  if(!rangeSelectionAnchor)return;
+  const end=cellAt(e.target),start=rangeSelectionAnchor;
+  if(!end||!notes.contains(start)||end.closest('table')!==start.closest('table')){rangeSelectionAnchor=null;clearTableSelection();return;}
+  e.preventDefault();e.stopImmediatePropagation();pendingTouchEditor=null;
+  const cells=rectangularCells(start,end),table=start.closest('table'),axis=copiedCellAxis({kind:'cells',node:table,cells});
+  const all=[...table.rows].reduce((sum,r)=>sum+r.cells.length,0);
+  selectImage(null);focusCell(start);markCells(cells,start,axis||(cells.length===all&&cells.length>1?'table':cells.length===1?'cell':'cells'));
+},true);
+notes.addEventListener('click',e=>{
+  if(pendingTouchEditor){
+    const cell=cellAt(e.target);pendingTouchEditor=null;
+    if(!preservedTouchSelection){clearTableSelection();activeCell=cell;cellAnchor=cell;}
+  }
   if(preservedTouchSelection){
     const held=preservedTouchSelection,cell=cellAt(e.target);
     // A normal tap resumes editing; a long press keeps the structural
@@ -1313,7 +1395,7 @@ notes.addEventListener('click',e=>{
 });
 heading.addEventListener('focus',()=>{clearTableSelection();activeCell=null;});
 document.addEventListener('selectionchange',()=>{
-  const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))activeCell=cellAt(s.anchorNode)||selectedCells[0]||null;
+  if(holdIsCurrent())return;const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))activeCell=cellAt(s.anchorNode)||selectedCells[0]||null;
 });
 function insertTable(rows,cols) {
   if (!Number.isInteger(rows)||!Number.isInteger(cols)||rows<1||rows>20||cols<1||cols>8) return;
@@ -1479,6 +1561,9 @@ function tableAction(action,quantity=1,cell=currentCell(),direction='forward') {
     const selected=rows.flatMap(r=>[...r.cells]).filter(c=>{const n=isRow?c.parentElement.rowIndex:c.cellIndex;return n>=first&&n<=last;});
     focusCell(cell);markCells(selected,cell,axis);return;
   }
+  if(action==='select-range'){
+    selectImage(null);focusCell(cell);markCells([cell],cell,'cell');rangeSelectionAnchor=cell;refreshSelectionActions();return;
+  }
   if(action.startsWith('select-')) {
     selectedKind=action.slice(7);
     selectedCells=selectedKind==='cell'?[cell]:selectedKind==='table'?rows.flatMap(r=>[...r.cells]):selectedKind==='row'?[...row.cells]:rows.map(r=>r.cells[ci]).filter(Boolean);
@@ -1572,8 +1657,8 @@ tabStrip.addEventListener('pointerdown',e=>{
   const b=e.target.closest('.notebook-tab');
   if(!b||e.button!==0||!e.isPrimary||tabGesture||!storageReady||syncApplying)return;
   suppressTabClick=false;
-  const g={button:b,id:b.dataset.page,pointerId:e.pointerId,touch:e.pointerType==='touch',startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,scroll:tabStrip.scrollLeft,mode:'pending',index:pages.findIndex(p=>p.id===b.dataset.page),hold:0,frame:0};
-  tabGesture=g;b.setPointerCapture(e.pointerId);
+  const g={button:b,id:b.dataset.page,pointerId:e.pointerId,touch:e.pointerType!=='mouse',startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,scroll:tabStrip.scrollLeft,mode:'pending',index:pages.findIndex(p=>p.id===b.dataset.page),hold:0,frame:0};
+  tabGesture=g;try{b.setPointerCapture(e.pointerId);}catch{}
   // On touchscreens, swipe immediately to scroll, or hold briefly to reorder.
   if(g.touch&&pages.length>1)g.hold=setTimeout(()=>startTabDrag(g),300);
 });
@@ -2304,7 +2389,7 @@ function configureSizeTarget(){
   updateSizePreview();
 }
 $('textSize').addEventListener('click',()=>{
-  const headerFocused=document.activeElement===heading;capture();
+  const headerFocused=headerIsTarget();capture();
   const range=inNotes(savedRange)?savedRange.cloneRange():null, cell=headerFocused?null:currentCell();
   sizeContext={sheet:activeSheet(),range,cell,selection:formattingSelection()};
   sizeTarget.querySelector('[value=selection]').disabled=headerFocused||(!formattingCells().length&&(!range||range.collapsed||!range.toString()));
@@ -2331,7 +2416,7 @@ $('textSizeForm').addEventListener('submit',e=>{
   sizeDialog.close();
   if(scope==='header')heading.focus({preventScroll:true});
   else if(scope==='selection'&&ctx.selection.cells.length)restoreFormattingSelection(ctx.selection);
-  else if(result){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
+  else if(result){releaseEditorHold();editorTarget='notes';notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
   else if(ctx.cell&&notes.contains(ctx.cell)&&['cell','table'].includes(scope))focusCell(ctx.cell);
   changed();
 });
@@ -2371,7 +2456,7 @@ function configureFamilyTarget(){
   refreshFamilyPreview();
 }
 $('fontFamily').addEventListener('click',()=>{
-  const headerFocused=document.activeElement===heading;capture();
+  const headerFocused=headerIsTarget();capture();
   const range=inNotes(savedRange)?savedRange.cloneRange():null,cell=headerFocused?null:currentCell();
   familyContext={sheet:activeSheet(),range,cell,selection:formattingSelection()};
   familyTarget.querySelector('[value=selection]').disabled=headerFocused||(!formattingCells().length&&(!range||range.collapsed||!range.toString()));
@@ -2401,7 +2486,7 @@ $('fontFamilyForm').addEventListener('submit',e=>{
   familyDialog.close();
   if(scope==='header')heading.focus({preventScroll:true});
   else if(scope==='selection'&&ctx.selection.cells.length)restoreFormattingSelection(ctx.selection);
-  else if(result){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
+  else if(result){releaseEditorHold();editorTarget='notes';notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
   else if(ctx.cell&&notes.contains(ctx.cell)&&['cell','table'].includes(scope))focusCell(ctx.cell);
   changed();
 });
@@ -2433,7 +2518,7 @@ for(const [name,color] of textColors){
   b.addEventListener('click',()=>{textColorValue.value=color;refreshTextColor();});$('textColorPalette').append(b);
 }
 $('textColor').addEventListener('click',()=>{
-  const isHeader=document.activeElement===heading;capture();hideLinkPreview();
+  const isHeader=headerIsTarget();capture();hideLinkPreview();
   const range=!isHeader&&inNotes(savedRange)&&!savedRange.collapsed&&savedRange.toString()?savedRange.cloneRange():null;
   textColorContext={sheet:activeSheet(),range,isHeader,selection:formattingSelection()};
   const valid=isHeader||!!range||!!textColorContext.selection.cells.length;
@@ -2455,7 +2540,7 @@ $('textColorForm').addEventListener('submit',e=>{
   textColorDialog.close();
   if(ctx.isHeader)heading.focus({preventScroll:true});
   else if(ctx.selection.cells.length)restoreFormattingSelection(ctx.selection);
-  else if(result){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
+  else if(result){releaseEditorHold();editorTarget='notes';notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
   changed();
 });
 textColorDialog.addEventListener('close',()=>{textColorContext=null;});
@@ -2479,7 +2564,8 @@ for(const [view,bar,strip] of [[headingViewport,headingScroll,headingScroll],[no
   view.addEventListener('scroll',()=>syncOverflowBar(view,bar,strip),{passive:true});
   bar.addEventListener('input',()=>{view.scrollLeft=Number(bar.value);});
   // A mouse drag on the scrollbar should not discard the editor's selection.
-  bar.addEventListener('mousedown',()=>capture());
+  bar.addEventListener('pointerdown',()=>holdEditorSelection());
+  bar.addEventListener('focus',()=>holdEditorSelection());
 }
 function refreshNotesOverflow(){
   const cs=getComputedStyle(notes);
@@ -2549,7 +2635,7 @@ for(const [name,color] of highlightColors){
   const b=document.createElement('button');b.type='button';b.dataset.color=color;b.style.setProperty('--swatch',color);b.style.setProperty('--swatch-ink',inkFor(color));b.title=name;b.setAttribute('aria-label',name);b.addEventListener('click',()=>{highlightValue.value=color;refreshHighlight();});$('highlightPalette').append(b);
 }
 $('textHighlight').addEventListener('click',()=>{
-  const headerFocused=document.activeElement===heading;capture();hideLinkPreview();
+  const headerFocused=headerIsTarget();capture();hideLinkPreview();
   const range=!headerFocused&&inNotes(savedRange)&&!savedRange.collapsed&&savedRange.toString()?savedRange.cloneRange():null;
   const table=headerFocused?null:currentCell()?.closest('table');
   highlightContext={sheet:activeSheet(),range,table,selection:formattingSelection()};
@@ -2574,7 +2660,7 @@ function applyHighlight(color){
   }
   highlightDialog.close();
   if(scope==='header')heading.focus({preventScroll:true});
-  else if(result){notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
+  else if(result){releaseEditorHold();editorTarget='notes';notes.focus({preventScroll:true});const sel=window.getSelection();sel.removeAllRanges();sel.addRange(result);savedRange=result.cloneRange();}
   else if(scope==='selection'&&ctx.selection.cells.length)restoreFormattingSelection(ctx.selection);
   else {savedRange=null;window.getSelection()?.removeAllRanges();}
   changed();
@@ -2617,15 +2703,16 @@ function refreshSelectionActions(){
   const explicit=objectSelection(),item=explicit||nativeTableObject(true);
   selectionActions.hidden=!item;
   const axis=copiedCellAxis(item),desc=axis?axisDescription(item,axis):null;
-  $('selectionActionLabel').textContent=!item?'':item.kind==='image'?'Image selected':item.kind==='table'?'Table selected':desc?`${desc.count} ${desc.noun} selected`:`${item.cells.length} cell${item.cells.length===1?'':'s'} selected`;
+  $('selectionActionLabel').textContent=rangeSelectionAnchor?'Tap the last cell of the selection':!item?'':item.kind==='image'?'Image selected':item.kind==='table'?'Table selected':desc?`${desc.count} ${desc.noun} selected`:`${item.cells.length} cell${item.cells.length===1?'':'s'} selected`;
   $('copySelection').textContent=item?.kind==='table'?'Copy table':item?.kind==='cells'?'Copy '+(desc?.noun||'cells'):'Copy image';
-  $('copyWordsSelection').hidden=!item||item.kind==='image'||(item.kind==='cells'&&item.cells.every(isBlankTableCell));
-  $('cutSelection').hidden=$('deleteSelection').hidden=!explicit;
+  $('copySelection').hidden=!!rangeSelectionAnchor;
+  $('copyWordsSelection').hidden=!!rangeSelectionAnchor||!item||item.kind==='image'||(item.kind==='cells'&&item.cells.every(isBlankTableCell));
+  $('cutSelection').hidden=$('deleteSelection').hidden=!!rangeSelectionAnchor||!explicit;
   $('deleteSelection').textContent=explicit?.kind==='cells'&&explicit.cells.every(isBlankTableCell)?'Delete cell'+(explicit.cells.length===1?'':'s'):'Delete';
 }
 function selectedWords(item){
-  const sel=window.getSelection();
-  if(!objectSelection()&&sel?.rangeCount&&inNotes(sel.getRangeAt(0))&&!sel.isCollapsed)return sel.toString();
+  const range=editorRange();
+  if(!objectSelection()&&inNotes(range)&&!range.collapsed)return range.toString();
   return cutPlain(item);
 }
 function copyWords(event=null){
@@ -2638,7 +2725,7 @@ function copyWords(event=null){
   $('selectionActionLabel').textContent='Words copied';return true;
 }
 function selectNotebookImage(img){
-  clearTableSelection();closeTableMenu();selectImage(img);
+  releaseEditorHold();editorTarget='notes';clearTableSelection();closeTableMenu();selectImage(img);
   notes.focus({preventScroll:true});const r=document.createRange();r.selectNode(img);
   const s=window.getSelection();s.removeAllRanges();s.addRange(r);savedRange=r.cloneRange();
   refreshSelectionActions();
@@ -2978,12 +3065,12 @@ $('pasteCutItem').addEventListener('click',async()=>{
   if(inNotes(range)){savedRange=range;restoreSelection();}
   if(pasteCutPayload(payload,range))$('cutClipboardStatus').textContent=cellPasteDialog.open?'Choose how to add the copied cells.':'Clipboard item pasted.';
 });
-for(const b of selectionActions.querySelectorAll('button'))b.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)e.preventDefault();});
+for(const b of selectionActions.querySelectorAll('button'))b.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0&&e.pointerType==='mouse')e.preventDefault();});
 $('copySelection').addEventListener('click',()=>copySelected(null,copyTarget(true)));
 $('copyWordsSelection').addEventListener('click',()=>copyWords());
 $('cutSelection').addEventListener('click',()=>cutSelected());
 $('deleteSelection').addEventListener('click',()=>removeSelectionItem(objectSelection()));
-$('cancelSelection').addEventListener('click',()=>{selectImage(null);clearTableSelection();const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))s.collapseToEnd();capture();});
+$('cancelSelection').addEventListener('click',()=>{releaseEditorHold();selectImage(null);clearTableSelection();const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))s.collapseToEnd();if(inNotes(savedRange))savedRange.collapse(false);capture();});
 // Capture before the editor's regular text/indent handlers. Only explicit object
 // selections are affected, not ordinary highlighted text or a caret in a cell.
 let keyboardCopyItem=null,keyboardCopyHandled=false;
@@ -3046,9 +3133,16 @@ notes.addEventListener('beforeinput',e=>{
 },true);
 // Once normal text editing resumes, old object selection must not delete it.
 notes.addEventListener('input',()=>selectImage(null));
-notes.addEventListener('pointerdown',e=>{if(e.target.tagName!=='IMG')selectImage(null);},true);
+notes.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.target.tagName!=='IMG')selectImage(null);},true);
 document.addEventListener('selectionchange',()=>{
+  if(holdIsCurrent()){refreshRememberedHighlight();return;}
   const s=window.getSelection();if(s?.rangeCount&&sameSelectionRange(explicitTableRange,s.getRangeAt(0)))return;
+  if(rangeSelectionAnchor)return;
+  // Genuine native text selection in a different cell takes precedence over
+  // an old structural item selection. Touch pans alone do not clear it.
+  if(pendingTouchEditor&&!preservedTouchSelection&&s?.rangeCount&&!s.isCollapsed&&inNotes(s.getRangeAt(0))&&s.toString().length){
+    selectImage(null);clearTableSelection();
+  }
   if(preservedTouchSelection&&selectedCells.includes(preservedTouchSelection.cell))return;
   // Browser selection ranges may be normalized across row boundaries.
   // Preserve an explicit row/column unless a normal pointer gesture,
@@ -3150,12 +3244,13 @@ backToTop.addEventListener('pointerdown', e => {
   if (!e.isPrimary || e.button !== 0) return;
   capture();
   const sel = window.getSelection();
-  const range = sel?.rangeCount && inNotes(sel.getRangeAt(0)) ? sel.getRangeAt(0).cloneRange() : null;
-  topSelection = {sheet:activeSheet(), range, anchor:sel?.anchorNode, anchorOffset:sel?.anchorOffset,
+  const remembered=editorRange();
+  const range=inNotes(remembered)?remembered.cloneRange():null;
+  topSelection = {sheet:activeSheet(), pointerType:e.pointerType, range, anchor:sel?.anchorNode, anchorOffset:sel?.anchorOffset,
     focus:sel?.focusNode, focusOffset:sel?.focusOffset,
     header:document.activeElement===heading ? [heading.selectionStart,heading.selectionEnd,heading.selectionDirection] : null};
   // Do not focus the button or collapse the user's selected words on touch/mouse.
-  e.preventDefault();
+  if(e.pointerType==='mouse')e.preventDefault();
 });
 backToTop.addEventListener('pointercancel', () => {topSelection=null;});
 backToTop.addEventListener('click', e => {
@@ -3165,11 +3260,11 @@ backToTop.addEventListener('click', e => {
     if(inNotes(previous.range)) {
       const sel=window.getSelection();
       // Restore only if needed, retaining the original selection direction.
-      if(sel && (!sel.rangeCount || sel.anchorNode!==previous.anchor || sel.anchorOffset!==previous.anchorOffset || sel.focusNode!==previous.focus || sel.focusOffset!==previous.focusOffset)) {
-        try {sel.setBaseAndExtent(previous.anchor,previous.anchorOffset,previous.focus,previous.focusOffset);}
+      if(previous.pointerType==='mouse'&&sel && (!sel.rangeCount || sel.anchorNode!==previous.anchor || sel.anchorOffset!==previous.anchorOffset || sel.focusNode!==previous.focus || sel.focusOffset!==previous.focusOffset)) {
+        try {if(!notes.contains(previous.anchor)||!notes.contains(previous.focus))throw Error('Remembered range');sel.setBaseAndExtent(previous.anchor,previous.anchorOffset,previous.focus,previous.focusOffset);}
         catch {sel.removeAllRanges();sel.addRange(previous.range);}
       }
-      savedRange=previous.range.cloneRange();
+      savedRange=previous.range.cloneRange();refreshRememberedHighlight();
     } else if(previous.header) {
       heading.setSelectionRange(...previous.header);
     }

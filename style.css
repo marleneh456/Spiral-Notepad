@@ -484,3 +484,30 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #pdfImportDialog h3 {margin:0 0 8px;}
 #pdfImportDialog p {font-size:13px;line-height:1.4;margin:8px 0 14px;}
 #pdfImportDialog .wide {width:100%;}
+
+/* Mouse, pen and touch share native controls. Preserve normal text selection
+   and page panning; only direct manipulation handles consume a gesture. */
+@media screen {
+  button, input[type="button"], input[type="submit"], select { touch-action:manipulation; }
+  #notes, #heading { user-select:text; -webkit-user-select:text; touch-action:auto; }
+  #notes img { -webkit-user-drag:none; }
+  #notes::selection, #notes *::selection { background:#a9c9eb99; color:inherit; }
+  ::highlight(notepad-remembered) { background:#a9c9eb99; }
+  .notebook-overflow-bar { touch-action:none; }
+  .table-menu { overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  dialog { max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  .table-grid, .table-grid button { touch-action:none; }
+  .notebook-tab { touch-action:pan-y; }
+}
+@media screen and (any-pointer:coarse) {
+  button, input[type="button"], input[type="submit"], select { min-height:44px; }
+  .table-menu-item, .table-submenu button, .page-navigation button, .table-menu-heading button, .design-heading button { min-height:44px; }
+  .table-menu-heading button, .design-heading button { min-width:44px; }
+  .table-grid button { min-height:0; } /* keep the 5-column picker within narrow screens */
+  .notebook-overflow-bar { height:44px; }
+  .notebook-overflow-bar::-webkit-slider-runnable-track { height:8px; }
+  .notebook-overflow-bar::-webkit-slider-thumb { height:24px; margin-top:-8px; }
+  .notebook-overflow-bar::-moz-range-track { height:8px; }
+  .notebook-overflow-bar::-moz-range-thumb { height:24px; }
+  .toolbox input:not([type="range"]), .toolbox select, dialog input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]), dialog select { font-size:16px; }
+}
