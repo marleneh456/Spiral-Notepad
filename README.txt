@@ -1,3 +1,13 @@
+ROTATE IMAGES AND DRAWINGS
+-------------------------
+Select an image or drawing on the notebook or from the item dropdown.
+Use 90-degree left/right rotation, enter a custom absolute angle, or
+reset to 0. Header artwork has the same controls. The original image
+file is kept unchanged and the rotation is saved/synced as metadata.
+In the drawing editor, choose Move and select a stroke, shape or area.
+Rotate it left or right 90 degrees, or enter a custom relative angle
+and press Rotate. Undo and Redo work for those canvas edits.
+
 PHONE NOTEBOOK SCALE
 --------------------
 On screens up to 600 CSS pixels wide, the notebook displays saved text
@@ -433,3 +443,76 @@ FAST PHONE TAB SCROLLING: Touch/pen swipes move the horizontal strip at twice fi
 INSTANT PHONE TAB SCROLLBAR: The native phone tab scrollbar is replaced by a full-width direct-position slider when tabs overflow. Tap its track to jump to that position or drag its thumb from one end to the other to traverse every tab in one gesture. Direct tab swipes are now 3x finger distance, with faster flicks and edge scrolling. Desktop keeps its native scrollbar; touchscreens get the larger control. Tab order, notebook data, formatting and PDF behavior are unchanged.
 
 PHONE TAB LAYOUT UPDATE: The direct-position tab scrollbar now sits above the colored divider tabs. The tabs are directly adjacent to the notebook cover again. Laptop layout, scrollbar speed and all previous functionality are unchanged.
+
+MOVE ARTWORK BETWEEN LINES AND TABLES
+Select a placed image or drawing, then choose Move under the selected-item
+controls (or Move artwork in Notebook tools). For a header item, select it
+from Header artwork and use Move artwork. Drag the image or tap a destination
+inside the notebook, including another line, a table cell or the header.
+Cancel move or press Escape to leave the original position unchanged.
+The image remains a borderless overlay; table text, rows and columns are not
+edited by the move. A cell drop remembers the target cell and its fractional
+position. A behind-text image dropped on a table is placed in front so the
+table's fill does not cover it. Artwork size and rotation remain editable.
+Older inline pictures that take up space in text cannot be moved with this
+tool; reinsert them as overlays first. Cell positions are stored using table,
+row and cell indexes, so structural table edits can require repositioning.
+
+SELECT AND RESIZE ANY ARTWORK
+Use Select & resize artwork above the notebook tabs. Tap an image or drawing
+anywhere on the page, or choose an item from the combined header/notes/table
+list, including pictures behind text. Repeated taps cycle overlapping items.
+Drag the temporary corner handle to resize proportionally; alternatively
+enter a width percentage and choose Resize. The handle is never saved or
+printed. The handle also accepts arrow keys. Choose Move to switch to the
+existing move tool. Turn selection mode off to resume editing text. No
+permanent outline is added. Overlay resizing preserves the artwork's rotation
+and layer and avoids text and table reflow; older inline images may reflow,
+and show a confirmation before resizing. Free-positioned artwork may shift
+slightly to stay within the paper margins when enlarged. Header edge-title
+spacing on phones is retained when changing artwork size.
+
+DIRECT ARTWORK SELECTION
+Click or tap a picture or inserted drawing directly anywhere in the header,
+notes or over a table. No mode button is required. The temporary corner
+handle appears immediately; drag it to resize. Click or tap outside the
+picture to deselect. A dragged text selection, long press or double-click
+on words still uses normal text selection. Repeat a deliberate tap to cycle
+overlapping pictures; the optional Artwork list & size button also selects
+covered items and allows exact width entry. The handle never appears in
+saved notes or printed output.
+
+DRAG SELECTED ARTWORK DIRECTLY
+Click or tap an inserted image or drawing once to select it. A temporary
+blue highlight appears, similar to selected text, with a corner resize
+handle. Hold and drag the highlighted image itself to a new line, table
+cell or header, then release. The existing artwork is moved, not duplicated.
+Drag the corner handle instead to resize. No Move artwork button is needed.
+Click outside the object to clear the highlight; it is never saved/printed.
+On touchscreens, tap once and then drag the highlighted object. Ordinary
+dragging/long-press text selection remains available outside that highlight.
+Older inline images that occupy text space cannot be moved without reflow;
+reinsert them as overlays. Header edge spacing on phones may adjust when
+artwork changes regions, according to the existing mobile title layout.
+
+STICKY-NOTE STYLE ARTWORK CONTROLS
+Every inserted picture and drawing uses the same selected-object controls
+in the header, body and over tables. Click/tap an item to show the temporary
+blue outline. Drag the gold rotation knob to turn the object; the black
+label shows the current angle in degrees. Drag the small gold corner grip
+to resize proportionally. Drag the object itself to move it. The red X
+asks for confirmation before removing the selected artwork. Click outside
+to deselect without deleting. Controls follow the rotation of the object,
+do not change note text or paper rules, and never appear in exported notes.
+Raw annotation strokes remain editable through annotation tools; the artwork
+controls apply to inserted drawings and images.
+
+FILL DRAWINGS WITH ANY COLOR
+The drawing editor now has a Fill tool alongside Pen, Move and Eraser.
+Choose your desired color using the main color picker, select Fill, then
+click or tap inside a closed hand-drawn shape or preset shape. Each tap
+fills one connected region; tap other enclosed sections to fill them too.
+Existing filled areas can be recolored. A fill that reaches the transparent
+canvas edge asks for confirmation so an open outline cannot accidentally
+fill the whole background. Undo and Redo work with each completed fill.
+The preset shape Fill shape checkbox remains available for pre-filled shapes.

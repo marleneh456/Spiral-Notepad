@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=phone-scale-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=phone-scale-1" defer></script><script src="script.js?v=phone-scale-1" defer></script><script src="notebook-drawing.js?v=13" defer></script><script src="notebook-header-media.js?v=10" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=artwork-transform-controls-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=artwork-rotation-1" defer></script><script src="script.js?v=artwork-resize-1" defer></script><script src="notebook-drawing.js?v=15" defer></script><script src="notebook-header-media.js?v=14" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=4" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -30,6 +30,21 @@
           </div>
         </aside>
     <div class="notebook-column">
+      <div class="artwork-select-bar" aria-label="Artwork selection and resizing">
+        <button id="artworkSelectToggle" type="button" aria-expanded="false" aria-controls="artworkSelectControls">Artwork list &amp; size</button>
+        <div id="artworkSelectControls" hidden>
+          <label for="artworkSelectAll">Image or drawing</label>
+          <select id="artworkSelectAll"><option value="">Choose artwork</option></select>
+          <div class="artwork-size-row">
+            <label for="artworkResizeWidth">Width (%)</label>
+            <input id="artworkResizeWidth" type="number" inputmode="numeric" min="1" max="100" step="1" value="50" disabled>
+            <button id="artworkResizeApply" type="button" disabled>Resize</button>
+            <button id="artworkResizeMove" type="button" disabled>Move</button>
+          </div>
+          <p id="artworkSelectStatus" role="status" aria-live="polite">Tap artwork or choose from the list.</p>
+        </div>
+      </div>
+      <div id="artworkMoveStatus" class="artwork-move-status" hidden><span id="artworkMoveMessage" role="status" aria-live="polite"></span><button id="cancelArtworkMove" type="button">Cancel move</button></div>
       <div id="headingScrollStrip" class="outside-scroll-strip" hidden><label for="headingScroll">Scroll header</label><input id="headingScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook header horizontally" aria-controls="headingViewport"></div>
       <div id="notesScrollStrip" class="outside-scroll-strip" hidden><label for="notesScroll">Scroll notes</label><input id="notesScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook text horizontally" aria-controls="notesViewport"></div>
       <div class="divider-strip" id="dividerStrip" aria-label="Notebook dividers">
@@ -116,10 +131,13 @@
         <select id="headerMediaSelect"><option value="">Choose an item</option></select>
         <div id="headerMediaActions" hidden>
           <label for="headerMediaPosition">Position</label>
-          <select id="headerMediaPosition"><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
+          <select id="headerMediaPosition"><option value="free">Free position</option><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
           <label for="headerMediaLayer">Layer</label><select id="headerMediaLayer"><option value="behind">Behind title</option><option value="front">In front of title</option></select>
           <label for="headerMediaSize">Size <output id="headerMediaSizeValue"></output></label>
           <input id="headerMediaSize" type="range" min="5" max="100" value="50">
+          <div class="art-rotation-controls"><label for="headerRotationAngle">Rotation (degrees)</label><div class="tool-grid two"><button type="button" id="rotateHeaderLeft">↶ 90° left</button><button type="button" id="rotateHeaderRight">↷ 90° right</button></div><div class="rotation-angle-row"><input id="headerRotationAngle" type="number" min="-360" max="360" step="1" value="0" aria-label="Header artwork rotation angle"><button type="button" id="applyHeaderRotation">Apply</button><button type="button" id="resetHeaderRotation">Reset</button></div></div>
+          <button class="wide" id="resizeHeaderArtwork" type="button">Select &amp; resize</button>
+          <button class="wide" id="moveHeaderArtwork" type="button">Move artwork</button>
           <button class="wide" id="editHeaderDrawing" type="button" hidden>Edit drawing</button>
           <button class="wide" id="copyHeaderMedia" type="button">Copy item</button>
           <button class="wide danger" id="removeHeaderMedia" type="button">Remove item</button>
@@ -143,6 +161,9 @@
         <label for="pageImageSelect">Select a picture or drawing</label>
         <select id="pageImageSelect" aria-label="Select a picture or drawing, including behind text"><option value="">Choose image or drawing</option></select>
         <button class="wide" type="button" id="resizeImage" disabled><span class="tool-icon" aria-hidden="true">↔</span> Image size and layout</button>
+        <button class="wide" type="button" id="resizeBodyArtwork" disabled>Select &amp; resize</button>
+        <button class="wide" type="button" id="moveBodyArtwork" disabled>Move artwork</button>
+        <div id="imageRotationControls" class="art-rotation-controls" hidden><label for="imageRotationAngle">Rotation (degrees)</label><div class="tool-grid two"><button type="button" id="rotateImageLeft">↶ 90° left</button><button type="button" id="rotateImageRight">↷ 90° right</button></div><div class="rotation-angle-row"><input id="imageRotationAngle" type="number" min="-360" max="360" step="1" value="0" aria-label="Artwork rotation angle"><button type="button" id="applyImageRotation">Apply</button><button type="button" id="resetImageRotation">Reset</button></div></div>
         <button class="wide" type="button" id="pasteCutItem"><span class="tool-icon" aria-hidden="true">▤</span> Paste copied or cut item</button>
         <p id="cutClipboardStatus" class="indent-hint" role="status" aria-live="polite">Copy or cut images, tables or selected cells to reuse them here.</p>
         <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
@@ -169,6 +190,7 @@
     <div class="drawing-buttons" role="group" aria-label="Drawing tools">
       <button type="button" id="drawingPen" aria-pressed="true">Pen</button>
       <button type="button" id="drawingMove" aria-pressed="false">Move</button>
+      <button type="button" id="drawingBucket" aria-pressed="false" title="Fill a closed area with the selected color">Fill</button>
       <button type="button" id="drawingEraser" aria-pressed="false">Eraser</button>
       <button type="button" id="drawingUndo" disabled>Undo</button>
       <button type="button" id="drawingRedo" disabled>Redo</button>
@@ -202,12 +224,13 @@
       </optgroup>
     </select>
     <div class="drawing-fill-controls" id="drawingFillControls" hidden>
-      <label class="drawing-fill-label"><input id="drawingFill" type="checkbox"> Fill</label>
+      <label class="drawing-fill-label"><input id="drawingFill" type="checkbox"> Fill shape</label>
       <label class="drawing-fill-label" id="drawingFillColorLabel" hidden>Fill color <input id="drawingFillColor" type="color" value="#a9d4f5" aria-label="Custom shape fill color"></label>
     </div>
     <span class="indent-hint" id="drawingShapeHint">Choose a shape, then drag to resize it.</span>
   </div>
-  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw, move or resize objects using a mouse, touch or pen."></canvas><div id="drawingMoveOutline" hidden aria-hidden="true"><span class="drawing-resize-handle" data-resize-handle="nw"></span><span class="drawing-resize-handle" data-resize-handle="ne"></span><span class="drawing-resize-handle" data-resize-handle="sw"></span><span class="drawing-resize-handle" data-resize-handle="se"></span><span class="drawing-resize-handle" data-resize-handle="n"></span><span class="drawing-resize-handle" data-resize-handle="s"></span><span class="drawing-resize-handle" data-resize-handle="e"></span><span class="drawing-resize-handle" data-resize-handle="w"></span></div></div>
+  <div class="drawing-rotation-controls" id="drawingRotationControls" hidden><button type="button" id="drawingRotateLeft" disabled>↶ Rotate left 90°</button><button type="button" id="drawingRotateRight" disabled>↷ Rotate right 90°</button><label for="drawingRotateAngle">Rotate by °</label><input id="drawingRotateAngle" type="number" min="-360" max="360" step="1" value="15" disabled><button type="button" id="drawingRotateApply" disabled>Rotate</button></div>
+  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw, fill, move or resize objects using a mouse, touch or pen."></canvas><div id="drawingMoveOutline" hidden aria-hidden="true"><span class="drawing-resize-handle" data-resize-handle="nw"></span><span class="drawing-resize-handle" data-resize-handle="ne"></span><span class="drawing-resize-handle" data-resize-handle="sw"></span><span class="drawing-resize-handle" data-resize-handle="se"></span><span class="drawing-resize-handle" data-resize-handle="n"></span><span class="drawing-resize-handle" data-resize-handle="s"></span><span class="drawing-resize-handle" data-resize-handle="e"></span><span class="drawing-resize-handle" data-resize-handle="w"></span></div></div>
   <div class="drawing-clipboard">
     <button type="button" id="drawingCopy">Copy drawing</button>
     <button type="button" id="drawingPaste">Paste drawing</button>
@@ -433,6 +456,6 @@
     <div class="dialog-actions highlight-actions"><button type="button" id="cancelHighlight">Cancel</button><button type="button" id="removeHighlight">No highlight</button><button class="primary" type="submit" id="applyHighlight">Apply highlight</button></div>
   </form>
 </dialog>
-<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button type="button" id="imageLayoutSelection" hidden>Layout</button><button type="button" id="bringImageFront" hidden>Bring to front</button><button type="button" id="sendImageBack" hidden>Send to back</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
+<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button type="button" id="imageLayoutSelection" hidden>Size &amp; layout</button><button type="button" id="resizeArtworkSelection" hidden>Resize</button><button type="button" id="moveArtworkSelection" hidden>Move</button><button type="button" id="rotateImageLeftSelection" hidden>↶ 90°</button><button type="button" id="rotateImageRightSelection" hidden>↷ 90°</button><button type="button" id="bringImageFront" hidden>Bring to front</button><button type="button" id="sendImageBack" hidden>Send to back</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
 <button id="backToTop" type="button" aria-label="Back to top" title="Back to top" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg><span>Back to top</span></button>
 </body></html>

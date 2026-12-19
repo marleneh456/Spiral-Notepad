@@ -813,3 +813,70 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   #heading[data-font-size="63"] { font-size:47.25px !important; }
   #heading[data-font-size="64"] { font-size:48.0px !important; }
 }
+
+.art-rotation-controls { display:grid; gap:6px; }
+.art-rotation-controls[hidden],.drawing-rotation-controls[hidden] { display:none; }
+.art-rotation-controls label,.drawing-rotation-controls label { font-size:13px; font-weight:600; }
+.rotation-angle-row,.drawing-rotation-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.rotation-angle-row input,.drawing-rotation-controls input { width:75px; min-width:0; min-height:38px; padding:6px; font:inherit; border:1px solid #c6cfd5; border-radius:6px; }
+.rotation-angle-row button { flex:1; padding:6px; }
+.drawing-rotation-controls { margin:0 0 8px; }
+.drawing-rotation-controls button { min-height:38px; }
+
+/* Temporary move surface, not part of stored paper or exported artwork. */
+.paper { position:relative; }
+.artwork-move-status { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 4px; font-size:12px; }
+.artwork-move-status[hidden] { display:none; }
+.artwork-move-status button { flex-shrink:0; }
+.artwork-move-surface { position:absolute; inset:0; z-index:100; touch-action:none; cursor:move; user-select:none; -webkit-user-select:none; background:transparent; }
+.artwork-move-ghost { position:fixed; z-index:2147483646; pointer-events:none; margin:0; padding:0; border:0; object-fit:contain; opacity:.8; max-width:none; max-height:none; transform-origin:center; }
+@media print { .artwork-move-surface,.artwork-move-status,.artwork-move-ghost { display:none!important; } }
+
+/* Temporary artwork selection mode. No borders or marks are saved to paper. */
+.artwork-select-bar {display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:0 0 5px;min-width:0;}
+.artwork-select-bar>button {min-height:36px;padding:6px 10px;}
+.artwork-select-bar>button[aria-expanded="true"] {background:#dceaf5;border-color:#487aa2;}
+#artworkSelectControls {display:grid;gap:6px;width:100%;padding:8px;border:1px solid #c8d1d7;border-radius:8px;background:#f9fbfc;min-width:0;font-size:12px;}
+#artworkSelectControls[hidden]{display:none;}
+#artworkSelectAll {width:100%;min-width:0;min-height:36px;font:inherit;border:1px solid #c6cfd5;border-radius:6px;background:#fff;padding:5px;}
+.artwork-size-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+#artworkResizeWidth {width:65px;min-height:36px;padding:5px;border:1px solid #c6cfd5;border-radius:6px;font:inherit;}
+.artwork-size-row button {min-height:36px;padding:5px 10px;}
+#artworkSelectStatus {margin:0;line-height:1.4;}
+.artwork-select-surface {position:absolute;inset:0;z-index:101;pointer-events:none;user-select:none;-webkit-user-select:none;background:transparent;}
+.artwork-resize-handle {position:absolute;transform:translate(-50%,-50%);width:34px;height:34px;min-height:34px;padding:0;display:grid;place-items:center;font-size:21px;line-height:1;background:#fff;color:#30516c;border:2px solid #487aa2;border-radius:7px;box-shadow:0 2px 6px #24344930;touch-action:none;pointer-events:auto;cursor:nwse-resize;}
+.artwork-resize-handle[hidden]{display:none;}
+@media(pointer:coarse){.artwork-resize-handle{width:44px;height:44px;min-height:44px;}#artworkSelectAll,.artwork-size-row button,#artworkResizeWidth{min-height:44px;}#artworkResizeWidth{font-size:16px;}}
+@media print{.artwork-select-bar,.artwork-select-surface{display:none!important;}}
+
+
+/* Temporary blue selection, like selected text. Drag the selected object
+   itself; the corner handle continues to resize. No marks in saved content. */
+.artwork-direct-grab {position:absolute;pointer-events:auto;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;background:rgba(91,155,225,.23);box-sizing:border-box;z-index:1;}
+.artwork-direct-grab[hidden]{display:none;}
+.artwork-direct-grab.dragging {cursor:grabbing;background:rgba(91,155,225,.09);}
+.artwork-resize-handle {z-index:2;}
+@media print{.artwork-direct-grab{display:none!important;}}
+
+/* Sticky-note style object controls: visible only while selected. */
+.artwork-direct-grab { outline:3px solid #6275e8; outline-offset:-1px; background:rgba(91,155,225,.12); }
+.artwork-resize-handle,.artwork-rotate-handle,.artwork-close-handle {
+  position:absolute;transform:translate(-50%,-50%);z-index:3;width:36px;height:36px;min-height:36px;
+  padding:0;display:grid;place-items:center;border:0;background:transparent;box-shadow:none;pointer-events:auto;touch-action:none;
+}
+.artwork-resize-handle::before {content:"";width:17px;height:17px;background:#e5bd47;border:1px solid #c7a039;box-shadow:0 1px 2px #0002;}
+.artwork-rotate-handle {cursor:grab;}
+.artwork-rotate-handle:active{cursor:grabbing;}
+.artwork-rotate-handle::before {content:"";width:21px;height:21px;background:#edab38;border-radius:50%;box-shadow:0 1px 3px #0003;}
+.artwork-close-handle{width:28px;height:28px;min-height:28px;border-radius:50%;background:#e14331;color:#fff;font:700 18px/1 system-ui;cursor:pointer;}
+.artwork-close-handle:hover{background:#bd3226;}
+.artwork-resize-handle:hover,.artwork-rotate-handle:hover{background:transparent;box-shadow:none;}
+.artwork-angle-label {position:absolute;transform:translate(-50%,-50%);z-index:4;background:#151515;color:#fff;border-radius:5px;font:700 12px/1 system-ui;padding:5px 7px;white-space:nowrap;pointer-events:none;}
+.artwork-resize-handle[hidden],.artwork-rotate-handle[hidden],.artwork-close-handle[hidden],.artwork-angle-label[hidden]{display:none;}
+@media(pointer:coarse){
+  .artwork-resize-handle,.artwork-rotate-handle{width:44px;height:44px;min-height:44px;}
+  .artwork-close-handle{width:44px;height:44px;min-height:44px;background:transparent;font-size:0;}
+  .artwork-close-handle::before{content:"×";display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#e14331;color:white;font:700 18px/1 system-ui;}
+  .artwork-close-handle:hover{background:transparent;}
+}
+@media print{.artwork-rotate-handle,.artwork-close-handle,.artwork-angle-label{display:none!important;}}

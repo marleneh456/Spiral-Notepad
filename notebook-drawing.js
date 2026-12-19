@@ -79,6 +79,21 @@
     if(!hasInk)return null;
     lc.putImageData(data,0,0);return {base,layer,rect};
   }
+  function rotateDrawingSelection(degrees){
+    if(busy||pointer!==null||!selection||tool!=='move')return;
+    const angle=normalizeArtworkRotation(degrees);if(!angle)return;
+    const {rect,base,layer}=selection,radians=angle*Math.PI/180;
+    const c=Math.abs(Math.cos(radians)),s=Math.abs(Math.sin(radians));
+    const rawW=rect.w*c+rect.h*s,rawH=rect.w*s+rect.h*c;
+    const f=Math.min(1,canvas.width/rawW,canvas.height/rawH);
+    const w=Math.min(canvas.width,Math.max(1,Math.ceil(rawW*f-1e-8))),h=Math.min(canvas.height,Math.max(1,Math.ceil(rawH*f-1e-8)));
+    const rotated=document.createElement('canvas');rotated.width=w;rotated.height=h;
+    const rc=rotated.getContext('2d');rc.imageSmoothingEnabled=true;rc.imageSmoothingQuality='high';
+    rc.translate(w/2,h/2);rc.rotate(radians);rc.drawImage(layer,-rect.w*f/2,-rect.h*f/2,rect.w*f,rect.h*f);
+    const next={x:Math.max(0,Math.min(canvas.width-w,Math.round(rect.x+rect.w/2-w/2))),y:Math.max(0,Math.min(canvas.height-h,Math.round(rect.y+rect.h/2-h/2))),w,h};
+    ctx.putImageData(base,0,0);ctx.drawImage(rotated,next.x,next.y);
+    selection={rect:next,base,layer:rotated};showOutline(next,true);checkpoint();message.textContent='Object rotated. Undo is available.';
+  }
   function startMove(p,handle=null){
     if(selection&&(handle||contains(selection.rect,p))){
       showOutline(selection.rect,true);
@@ -156,13 +171,16 @@
     $('drawingPen').setAttribute('aria-pressed',String(tool==='pen'));
     $('drawingEraser').setAttribute('aria-pressed',String(tool==='eraser'));
     $('drawingMove').setAttribute('aria-pressed',String(tool==='move'));
+    $('drawingBucket').setAttribute('aria-pressed',String(tool==='bucket'));
+    $('drawingRotationControls').hidden=tool!=='move';
+    for(const id of ['drawingRotateLeft','drawingRotateRight','drawingRotateApply','drawingRotateAngle'])$(id).disabled=busy||pointer!==null||!selection;
     canvas.classList.toggle('drawing-moving',tool==='move');
-    const shape=tool!=='pen'&&tool!=='eraser'&&tool!=='move';
+    const shape=tool!=='pen'&&tool!=='eraser'&&tool!=='move'&&tool!=='bucket';
     shapeSelect.value=shape?tool:'';
     $('drawingFillControls').hidden=!shape||linearShapes.has(tool);
     $('drawingFillColorLabel').hidden=!fill.checked;
-    $('drawingShapeHint').textContent=tool==='move'?'Tap a shape or drag a box to select. Drag inside to move; drag a corner to scale or a side to stretch.':shape?'Drag on the canvas to size and place the shape.':'Choose a shape, then drag to resize it.';
-    for(const control of [shapeSelect,fill,fillColor,$('drawingPen'),$('drawingEraser'),$('drawingMove')])control.disabled=busy;
+    $('drawingShapeHint').textContent=tool==='move'?'Tap a shape or drag a box to select. Drag inside to move; drag a corner to scale or use the rotation buttons.':shape?'Drag on the canvas to size and place the shape.':tool==='bucket'?'Choose a color, then tap inside a closed drawing to fill it.':'Choose a shape, then drag to resize it.';
+    for(const control of [shapeSelect,fill,fillColor,$('drawingPen'),$('drawingEraser'),$('drawingMove'),$('drawingBucket')])control.disabled=busy;
     $('drawingWidthValue').textContent=width.value+' px';
   }
   function checkpoint(){
@@ -269,6 +287,62 @@
     }
     ctx.restore();return visible;
   }
+  // Four-connected paint bucket. Match the original seed color (not a
+  // progressively changing neighbor), treating almost transparent pixels
+  // as empty. Preserve opaque outlines and blend beneath their soft edges.
+  function floodFill(image,x,y,hex,allowOpen){
+    const {width:w,height:h,data:d}=image;
+    x=Math.max(0,Math.min(w-1,Math.floor(x)));y=Math.max(0,Math.min(h-1,Math.floor(y)));
+    const seed=y*w+x,o=seed*4,swatch=hex.match(/^#([0-9a-f]{6})$/i);
+    if(!swatch)return 'unchanged';
+    const rgb=[0,2,4].map(i=>parseInt(swatch[1].slice(i,i+2),16)),original=[d[o],d[o+1],d[o+2],d[o+3]],transparent=original[3]<=16;
+    if(original[3]===255&&rgb.every((v,i)=>v===original[i]))return 'unchanged';
+    const same=i=>{
+      const p=i*4,a=d[p+3];
+      if(transparent)return a<=16;
+      return Math.abs(a-original[3])<=24&&Math.max(Math.abs(d[p]-original[0]),Math.abs(d[p+1]-original[1]),Math.abs(d[p+2]-original[2]))<=24;
+    };
+    const count=w*h,seen=new Uint8Array(count),queue=new Int32Array(count);
+    let head=0,tail=1,touchesEdge=false;
+    queue[0]=seed;seen[seed]=1;
+    function visit(i){
+      if(seen[i])return;
+      if(same(i)){seen[i]=1;queue[tail++]=i;}else seen[i]=2;
+    }
+    while(head<tail){
+      const i=queue[head++],xx=i%w;
+      if(xx===0||xx===w-1||i<w||i>=count-w)touchesEdge=true;
+      if(xx>0)visit(i-1);if(xx<w-1)visit(i+1);
+      if(i>=w)visit(i-w);if(i<count-w)visit(i+w);
+    }
+    if(transparent&&touchesEdge&&!allowOpen())return 'cancelled';
+    for(let k=0;k<tail;k++){
+      const p=queue[k]*4;d[p]=rgb[0];d[p+1]=rgb[1];d[p+2]=rgb[2];d[p+3]=255;
+    }
+    // Fill under the antialiased inner edge without changing opaque lines or
+    // walking through them. Transparent PNGs remain transparent elsewhere.
+    if(transparent){
+      function blend(i){
+        if(seen[i]!==2)return;
+        const p=i*4,a=d[p+3];if(a===255)return;
+        seen[i]=3;const t=a/255;
+        for(let c=0;c<3;c++)d[p+c]=Math.round(d[p+c]*t+rgb[c]*(1-t));
+        d[p+3]=255;
+      }
+      for(let k=0;k<tail;k++){
+        const i=queue[k],xx=i%w;
+        if(xx>0)blend(i-1);if(xx<w-1)blend(i+1);if(i>=w)blend(i-w);if(i<count-w)blend(i+w);
+      }
+    }
+    return 'filled';
+  }
+  function fillAt(p,hex){
+    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const result=floodFill(image,p.x,p.y,hex,()=>confirm('This area reaches the edge of the canvas. Fill it anyway?'));
+    if(result==='filled'){ctx.putImageData(image,0,0);message.textContent='Area filled. Undo is available.';return true;}
+    message.textContent=result==='cancelled'?'Fill cancelled. Close any gaps in the outline and try again.':'This area already has the selected color.';
+    return false;
+  }
   function beginPointer(e,handle=null){
     if(busy||pointer!==null||e.button!==0||handle&&(tool!=='move'||!selection))return;
     e.preventDefault();canvas.focus({preventScroll:true});
@@ -277,6 +351,7 @@
       gesture={tool,...startMove(lastPoint,handle)};canvas.setPointerCapture(pointer);return;
     }
     deselect();
+    if(tool==='bucket'){gesture={tool,start:lastPoint,clientX:e.clientX,clientY:e.clientY,color:color.value};canvas.setPointerCapture(pointer);return;}
     gesture={tool,color:color.value,width:Number(width.value),fill:fill.checked,fillColor:fillColor.value,start:lastPoint,shape:tool!=='pen'&&tool!=='eraser'};
     canvas.setPointerCapture(pointer);
     if(!gesture.shape)stroke(lastPoint,lastPoint,gesture);
@@ -290,6 +365,7 @@
     if(pointer!==e.pointerId||!gesture)return;
     e.preventDefault();
     if(gesture.tool==='move'){previewMove(point(e));return;}
+    if(gesture.tool==='bucket')return;
     if(gesture.shape){previewShape(point(e));return;}
     const events=e.getCoalescedEvents?.()||[];
     for(const sample of events.length?events:[e]){const next=point(sample);stroke(lastPoint,next,gesture);lastPoint=next;}
@@ -298,6 +374,7 @@
     if(pointer!==e.pointerId||!gesture)return;
     let commit=true;
     if(gesture.tool==='move')commit=finishMove(e);
+    else if(gesture.tool==='bucket')commit=e.type==='pointerup'&&Math.hypot(e.clientX-gesture.clientX,e.clientY-gesture.clientY)<=12&&fillAt(gesture.start,gesture.color);
     else if(gesture.shape){
       if(e.type==='pointerup')commit=previewShape(point(e));
       else {ctx.putImageData(history[index],0,0);commit=false;}
@@ -347,8 +424,12 @@
   // Double click / tap selection keeps the existing resize workflow for
   // normal images; an explicit Edit selected drawing button opens the canvas.
   $('drawingPen').addEventListener('click',()=>chooseTool('pen'));
+  $('drawingBucket').addEventListener('click',()=>chooseTool('bucket'));
   $('drawingEraser').addEventListener('click',()=>chooseTool('eraser'));
   $('drawingMove').addEventListener('click',()=>chooseTool('move'));
+  $('drawingRotateLeft').addEventListener('click',()=>rotateDrawingSelection(-90));
+  $('drawingRotateRight').addEventListener('click',()=>rotateDrawingSelection(90));
+  $('drawingRotateApply').addEventListener('click',()=>rotateDrawingSelection($('drawingRotateAngle').value));
   shapeSelect.addEventListener('change',()=>chooseTool(shapeSelect.value||'pen'));
   fill.addEventListener('change',refresh);
   color.addEventListener('input',()=>{if(tool==='eraser')tool='pen';refresh();});
@@ -395,13 +476,13 @@
     if(payload?.kind!=='image')return null;
     const t=document.createElement('template');t.innerHTML=cleanHTML(payload.html);
     const img=t.content.firstElementChild;
-    return isNotebookDrawing(img)?{payload,src:img.src}:null;
+    return isNotebookDrawing(img)?{payload,src:img.src,rotation:imageRotation(img)}:null;
   }
   async function pasteIntoCanvas(event=null){
     if(busy||pointer!==null)return;
     deselect();const token=generation;setBusy(true);
     try{
-      let src=null;
+      let src=null,rotation=0;
       if(event?.clipboardData){
         const data=event.clipboardData;
         const file=[...data.items].find(x=>x.kind==='file'&&clipboardImageType.test(x.type))?.getAsFile()||[...data.files].find(f=>clipboardImageType.test(f.type));
@@ -410,14 +491,14 @@
         else if(source&&validImage(source.src))src=source.src;
         else {
           const local=await localDrawing();
-          if(local&&local.payload.plain===clipboardDataText(data,'text/plain'))src=local.src;
+          if(local&&local.payload.plain===clipboardDataText(data,'text/plain')){src=local.src;rotation=local.rotation||0;}
         }
       }else {
         // The in-app clipboard never requires permission, including iOS and
         // offline file:// pages. For external PNGs, try the system clipboard
         // when there is no saved drawing.
         const local=await localDrawing();
-        src=local?.src;
+        src=local?.src;rotation=local?.rotation||0;
         if(!src&&navigator.clipboard?.read){
           const items=await navigator.clipboard.read();
           for(const item of items){const type=item.types.find(t=>clipboardImageType.test(t));if(type){const blob=await item.getType(type);if(blob.size<=IMAGE_LIMIT)src=await readImage(blob);break;}}
@@ -427,8 +508,9 @@
       const image=await loadImage(src);
       if(!dialog.open||token!==generation)return;
       // Paste over the current drawing, preserving its existing strokes.
-      const scale=Math.min(canvas.width/image.width,canvas.height/image.height);
-      ctx.drawImage(image,(canvas.width-image.width*scale)/2,(canvas.height-image.height*scale)/2,image.width*scale,image.height*scale);
+      const rad=rotation*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad));
+      const scale=Math.min(canvas.width/(image.width*c+image.height*s),canvas.height/(image.width*s+image.height*c));
+      ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(rad);ctx.drawImage(image,-image.width*scale/2,-image.height*scale/2,image.width*scale,image.height*scale);ctx.restore();
       checkpoint();message.textContent='Drawing pasted. Use Undo if needed.';
     }catch{if(dialog.open&&token===generation)message.textContent='Could not read the clipboard. Try copying a drawing in the notepad first.';}
     finally{if(dialog.open&&token===generation)setBusy(false);}
