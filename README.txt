@@ -600,3 +600,10 @@ For exceptionally tall artwork or overlapping images that cannot fit on
 a normal sheet, the PDF uses a taller sheet to preserve the artwork and
 layout rather than dividing it. Other PDF sheets remain US Letter.
 The editable notebook and original image sizes/positions are unchanged.
+
+Mobile annotation button label sizing
+-------------------------------------
+The phone-only annotation sidebar uses a smaller Annotate/Done label and
+slightly smaller tool labels to prevent clipping. Safari text inflation is
+disabled for the sidebar only, and the main button retains a 44 px touch
+target. The desktop layout, paper size, and saved note fonts are unchanged.

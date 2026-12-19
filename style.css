@@ -909,3 +909,11 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
    including header pictures and floating artwork. It never affects layout. */
 #pageInkLayer { z-index:100; }
 #pageInkLayer.ink-active { pointer-events:all; touch-action:none; }
+
+/* Mobile ink sidebar: prevent Safari text inflation and keep labels inside
+   the narrow buttons without shrinking their touch targets or the paper. */
+@media screen and (max-width:600px) {
+  .annotation-panel { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  .annotation-panel .page-ink-tools button { font-size:10px; font-weight:600; overflow-wrap:anywhere; line-height:1.2; }
+  #pageInkToggle { font-size:9px; font-weight:600; padding:4px 3px; line-height:1.2; white-space:nowrap; min-height:44px; }
+}
