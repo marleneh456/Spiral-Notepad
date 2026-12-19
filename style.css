@@ -710,3 +710,34 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 /* Exact cursor-position artwork is an independent borderless overlay. */
 .header-media-next {position:absolute; inset:0; pointer-events:none; overflow:hidden;}
 .header-media-next img {position:absolute; top:50%; transform:translateY(-50%); height:auto; max-height:calc(100% - 8px); max-width:100%; object-fit:contain; pointer-events:auto; cursor:pointer; border:0 !important; outline:0 !important; box-shadow:none !important; background:transparent !important;}
+
+/* Header artwork may extend over the note body; it never expands the header. */
+.header-media-next { overflow:visible; }
+.header-media-next img { top:4px; transform:none; max-height:none; }
+.header-media-side { top:4px; bottom:auto; max-width:100%; overflow:visible; justify-content:flex-start; }
+.header-media-below { top:100%; bottom:auto; height:auto; overflow:visible; justify-content:flex-start; }
+.header-media-side img,.header-media-below img { flex:0 0 auto; max-height:none; }
+
+/* Artwork respects the same writing gutter as text, including phones. */
+#notes { --artwork-left-margin:44px; --artwork-right-margin:24px; }
+#notebookHeader { --header-art-left:44px; --header-art-right:44px; }
+@media(max-width:540px) {
+  #notes { --artwork-left-margin:30px; --artwork-right-margin:14px; }
+  #notebookHeader { --header-art-left:30px; --header-art-right:30px; }
+}
+#headerMediaLeft { left:var(--header-art-left); }
+#headerMediaRight { right:var(--header-art-right); }
+.header-media-side { max-width:calc(100% - var(--header-art-left) - var(--header-art-right)); }
+.header-media-below { left:var(--header-art-left); width:calc(100% - var(--header-art-left) - var(--header-art-right)); }
+.header-media-next img { max-width:calc(100% - var(--header-art-left) - var(--header-art-right)); }
+#heading { white-space:pre; tab-size:4; }
+/* Rules are a background layer, below header artwork and the editable notes.
+   This avoids ruled lines painting over an opaque picture that spans both.
+   The notes keep their own stacking context for behind/front body artwork. */
+.paper { isolation:isolate; }
+#notesViewport.ruled-paper { background:none; }
+#notesViewport.ruled-paper::before {
+  content:""; position:absolute; inset:0; width:max(100%,var(--rule-width,100%)); pointer-events:none; z-index:-1;
+  background:repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - 5px), var(--rule) calc(var(--row) - 5px), var(--rule) calc(var(--row) - 4px), transparent calc(var(--row) - 4px), transparent var(--row));
+  print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}

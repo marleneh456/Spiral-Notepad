@@ -123,7 +123,7 @@ async function renderPDF(root,heading,source,prepare){
     };
     const push=(r,draw,protect=false)=>{if(r.w<=0||r.h<=0)return;commands.push({r,draw});maxY=Math.max(maxY,r.y+r.h);if(protect)intervals.push([r.y,r.y+r.h]);};
     if(headerH){
-      const title=source.page.heading,style=headerFormat;
+      const title=String(source.page.heading||'').replace(/\t/g,'    '),style=headerFormat;
       for(const img of headerImages){
         if(!img.complete||!img.naturalWidth)continue;
         const box=img.getBoundingClientRect();
@@ -136,7 +136,7 @@ async function renderPDF(root,heading,source,prepare){
         const available=Math.max(1,titleArea.w-(headerImages.length?8:16));
         ctx.save();if(w>available){ctx.translate(titleCenter,0);ctx.scale(available/w,1);ctx.translate(-titleCenter,0);}
         drawText(ctx,title,titleCenter-w/2,titleArea.y+(titleArea.h-h)/2,w,h,style,headerDecoration,headerHighlight);ctx.restore();
-        ctx.fillStyle=rule;ctx.fillRect(0,headerH-1,width,1);
+        // The separator is already painted behind all artwork with the paper rules.
       },true);
     }
     function visit(el, inheritedDecoration=''){
@@ -187,10 +187,10 @@ async function renderPDF(root,heading,source,prepare){
     if(headerH&&safeInk.some(mark=>mark.region==='header')){
       const measureCanvas=document.createElement('canvas'),measureContext=measureCanvas.getContext('2d');
       font(measureContext,headerFormat);
-      const title=String(source.page.heading||''),fullWidth=measureContext.measureText(title).width;
+      const title=String(source.page.heading||''),fullWidth=measureContext.measureText(title.replace(/\t/g,'    ')).width;
       const available=Math.max(1,titleArea.w-(headerImages.length?8:16)),scale=fullWidth>available?available/fullWidth:1;
       const textHeight=parseFloat(headerFormat.fontSize)*1.3;
-      const model=globalThis.NotebookInk.headerGeometry(title,width,headerH,titleCenter-fullWidth*scale/2,titleArea.y+(titleArea.h-textHeight)/2,textHeight,text=>measureContext.measureText(text).width*scale);
+      const model=globalThis.NotebookInk.headerGeometry(title,width,headerH,titleCenter-fullWidth*scale/2,titleArea.y+(titleArea.h-textHeight)/2,textHeight,text=>measureContext.measureText(text.replace(/\t/g,'    ')).width*scale);
       headerInk=globalThis.NotebookInk.projectModel(model,safeInk);
     }
     for(const entry of pageInk){

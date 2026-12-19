@@ -56,7 +56,7 @@
     const fontSize=parseFloat(cs.fontSize)||24;
     ctx.font=[cs.fontStyle||'normal',cs.fontWeight||'normal',fontSize+'px',cs.fontFamily||'serif'].join(' ');
     const spacing=parseFloat(cs.letterSpacing)||0;
-    const text=input.value||'',measure=part=>ctx.measureText(part).width+Math.max(0,part.length-1)*spacing;
+    const text=input.value||'',measure=part=>ctx.measureText(part.replace(/\t/g,'    ')).width+Math.max(0,part.length-1)*spacing;
     const textWidth=measure(text),pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;
     const left=r.left-rect.left+pl+Math.max(0,(r.width-pl-pr-textWidth)/2)-(input.scrollLeft||0);
     const textHeight=parseFloat(cs.lineHeight)||fontSize*1.25;

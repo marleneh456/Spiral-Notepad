@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=drawing-resize-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=2" defer></script><script src="notebook-pdf-fullbleed.js?v=beside-artwork-1" defer></script><script src="script.js?v=next-text-2" defer></script><script src="notebook-drawing.js?v=12" defer></script><script src="notebook-header-media.js?v=7" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=paper-margin-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=paper-margin-1" defer></script><script src="script.js?v=paper-margin-1" defer></script><script src="notebook-drawing.js?v=13" defer></script><script src="notebook-header-media.js?v=9" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -103,7 +103,7 @@
         <button class="wide" type="button" data-command="insertUnorderedList"><span class="tool-icon">☷</span> Bulleted list</button>
         <button class="wide" type="button" data-command="insertOrderedList"><span class="tool-icon">≡</span> Numbered list</button>
         <div class="tool-grid two"><button type="button" data-command="outdent" title="Remove one tab before selected text (Shift+Tab)" aria-keyshortcuts="Shift+Tab">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent" title="Insert one tab before selected text (Tab)" aria-keyshortcuts="Tab">⇥ <span>Increase indent</span></button></div>
-        <p class="indent-hint">Select text, then press Tab or Shift+Tab. Only the selection start is indented.</p>
+        <p class="indent-hint">Select text, then press Tab or Shift+Tab. Indents the selection start in the header or notes.</p>
       </section>
       <section class="tool-section header-media-tools"><h3>Header images and drawings</h3>
         <button class="wide" id="addHeaderImage" type="button">Add header image</button>
@@ -117,7 +117,7 @@
           <select id="headerMediaPosition"><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
           <label for="headerMediaLayer">Layer</label><select id="headerMediaLayer"><option value="behind">Behind title</option><option value="front">In front of title</option></select>
           <label for="headerMediaSize">Size <output id="headerMediaSizeValue"></output></label>
-          <input id="headerMediaSize" type="range" min="5" max="40" value="25">
+          <input id="headerMediaSize" type="range" min="5" max="100" value="50">
           <button class="wide" id="editHeaderDrawing" type="button" hidden>Edit drawing</button>
           <button class="wide" id="copyHeaderMedia" type="button">Copy item</button>
           <button class="wide danger" id="removeHeaderMedia" type="button">Remove item</button>
@@ -212,6 +212,7 @@
     <span class="indent-hint">Ctrl/⌘ + C / V or tap the buttons.</span>
   </div>
   <p id="drawingStatus" role="status" aria-live="polite"></p>
+  <label class="drawing-placement-label" id="drawingOutputSizeLabel">Drawing size <select id="drawingOutputSize"><option value="25">Small — 25% of paper</option><option value="50" selected>Medium — 50% of paper</option><option value="75">Large — 75% of paper</option><option value="100">Full width — 100%</option></select></label>
   <label class="drawing-placement-label" id="drawingHeaderPlacementLabel" hidden>Header placement <select id="drawingHeaderPlacement"><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select></label>
   <label class="drawing-placement-label" id="drawingBodyPositionLabel" hidden>Position <select id="drawingBodyPosition"><option value="next-text">Next to text — Right</option><option value="next-text-left">Next to text — Left</option><option value="right">Right edge</option><option value="left">Left edge</option><option value="center">Center</option></select></label>
   <label class="drawing-placement-label" id="drawingPlacementLabel">Placement <select id="drawingPlacement"><option value="front">In front of text (no shifting)</option><option value="behind">Behind text (no shifting)</option></select></label>

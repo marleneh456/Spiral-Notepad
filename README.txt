@@ -1,3 +1,12 @@
+ARTWORK MARGINS AND HEADER INDENT
+---------------------------------
+Images and drawings respect the notebook writing margins and do not
+touch the spiral binding. Paper rules are painted behind header artwork.
+In the header, Tab inserts a real tab at the caret or selection start;
+Shift+Tab removes a preceding tab. The Increase/Decrease indent buttons
+also work in the header. No ordinary spaces are inserted. Text and
+tables remain fixed when adding artwork.
+
 RESIZE OBJECTS IN THE DRAWING EDITOR
 ------------------------------------
 Choose Move, then tap a stroke or shape, or drag a selection box from
@@ -7,19 +16,18 @@ larger selections) to stretch width or height. Undo and Redo work for
 each committed resize. Handles are only shown inside the drawing editor,
 never in the inserted drawing or on the notebook paper.
 
-NEXT TO SELECTED TEXT (EXACT LEFT OR RIGHT)
------------------------------------------
-Highlight the words, or place the typing cursor where the artwork should
-go. Use Add image or Add drawing and choose Next to text — Left or
-Next to text — Right. Left ends just before the highlighted words; right
-starts just after them. Both use the same line, not the far edge of the
-paper. They also work in the header. Only existing blank space is used:
-no added borders, spacers, or line breaks, and no changes to text or
-tables. If there is no room on that side, choose another spot or a
-front/behind overlay. Artwork may shrink to fit. On a narrower screen,
-if there is no room, saved artwork can display behind the text. The
-paper ruling and table styles remain unchanged; opaque images may cover
-the lines beneath them. Update both devices before syncing.
+FULL-SIZE ARTWORK NEXT TO SELECTED TEXT
+--------------------------------------
+Select the text, then choose Next to text — Left or Right. The selected
+image or drawing width is retained even when the adjacent text is close.
+If a paper edge is too close, the artwork slides inward rather than
+shrinking, and may overlap text, tables or the header. Only physical
+paper dimensions limit the size. Choose In front of text or Behind text
+to control the layers. Header images and drawings also use their chosen
+size, and can extend over the note body without shifting any text.
+Drawing insertion now offers 25%, 50%, 75% and 100% paper widths.
+Existing artwork regains its saved requested width after loading.
+Opaque pictures may cover the ruling without changing its spacing.
 
 BESIDE TEXT WITHOUT REFLOW
 --------------------------

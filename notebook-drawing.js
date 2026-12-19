@@ -322,6 +322,7 @@
     deselect();pointer=null;gesture=null;history=[];index=-1;tool='pen';ctx.clearRect(0,0,canvas.width,canvas.height);message.textContent='';
     $('drawingTitle').textContent=header?(edit?'Edit header drawing':'Add header drawing'):(edit?'Edit drawing':'Add drawing');
     $('drawingInsert').textContent=edit?'Save drawing':header?'Insert in header':'Insert drawing';
+    $('drawingOutputSizeLabel').hidden=edit;$('drawingOutputSize').value='50';
     $('drawingPlacementLabel').hidden=edit||header;$('drawingPlacement').value='front';
     $('drawingBodyPositionLabel').hidden=edit||header;$('drawingBodyPosition').value=target.range?'next-text':'right';
     $('drawingHeaderPlacementLabel').hidden=edit||!header;$('drawingHeaderPlacement').value=header?'next':'right';
@@ -360,10 +361,10 @@
   $('drawingInsert').addEventListener('click',()=>{
     if(busy||pointer!==null||!target)return;
     if(activeSheet()!==target.sheet||syncApplying||externalChange||deletedHere){message.textContent='The notebook changed. Close the editor and try again.';return;}
-    const src=canvas.toDataURL('image/png');
+    const src=canvas.toDataURL('image/png'),outputSize=Number($('drawingOutputSize').value)||50;
     if(target.header){
       const media=globalThis.NotebookHeaderMedia;
-      const ok=target.entry?media?.replace(target.entry,src):media?.add(src,'Notebook drawing',$('drawingHeaderPlacement').value,25,'behind',$('drawingHeaderPlacement').value==='next-left'?target.headerAnchorLeft:target.headerAnchor);
+      const ok=target.entry?media?.replace(target.entry,src):media?.add(src,'Notebook drawing',$('drawingHeaderPlacement').value,outputSize,'behind',$('drawingHeaderPlacement').value==='next-left'?target.headerAnchorLeft:target.headerAnchor);
       if(ok)dialog.close();else message.textContent='Could not fit the drawing at that header position. Try the beginning or end of the title, or another position.';
       return;
     }
@@ -373,10 +374,10 @@
     }
     const range=target.range;
     const img=imageElement(src),placement=$('drawingPlacement').value==='behind'?'behind':'front';
-    img.style.width='25%';setImageAlignment(img,$('drawingBodyPosition').value);
+    img.style.width=outputSize+'%';setImageAlignment(img,$('drawingBodyPosition').value);
     setImagePlacement(img,placement,nextImageLayer(placement));
     if(placeImageAtRange(img,range,canvas.width/canvas.height))dialog.close();
-    else message.textContent='Not enough blank space on that side of the selected text. Select another spot or choose a regular edge position.';
+    else message.textContent='Unable to measure the paper. Try again.';
 
   });
   function copyCanvas(event=null){

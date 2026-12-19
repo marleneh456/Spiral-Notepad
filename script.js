@@ -207,10 +207,10 @@ function applyImagePlacementStyle(el){
     const x=imageNumber(el,'data-image-x',100),fit=imageNumber(el,'data-image-fit',100);
     if(besideAlignment(alignment)&&x!==null&&fit!==null){
       el.style.left=x+'%';
-      el.style.maxWidth='min('+fit+'%, var(--notebook-content-width,100%))';
-    }else if(alignment==='center'){el.style.left='50%';el.style.transform='translateX(-50%)';}
-    else if(alignment==='right'||alignment==='beside-right'||alignment==='next-text')el.style.right='0';
-    else el.style.left='0';
+      el.style.maxWidth=nextAlignment(alignment)?fit+'%':'min('+fit+'%, var(--notebook-content-width,100%))';
+    }else if(alignment==='center'){el.style.left=top!==null?'calc((100% + var(--artwork-left-margin, 44px) - var(--artwork-right-margin, 24px)) / 2)':'50%';el.style.transform='translateX(-50%)';}
+    else if(alignment==='right'||alignment==='beside-right'||alignment==='next-text')el.style.right=top!==null?'var(--artwork-right-margin,24px)':'0';
+    else el.style.left=top!==null?'var(--artwork-left-margin,44px)':'0';
     return;
   }
   el.style.marginLeft=alignment==='left'?'0':'auto';
@@ -305,7 +305,23 @@ function restoreHeaderStyle(value){
   for(const key of headerStyleProps)heading.style.removeProperty(key);
   applyTextStyle(heading,safeHeaderStyle(value));
 }
+function changeHeaderIndent(remove=false){
+  const held=holdIsCurrent()&&editorHold.target==='header'?editorHold:null;
+  const start=held?.headerStart??heading.selectionStart??0,end=held?.headerEnd??heading.selectionEnd??start;
+  const direction=heading.selectionDirection||'none',value=heading.value;
+  if(remove?(start<1||value[start-1]!=='\t'):value.length>=heading.maxLength&&heading.maxLength>=0)return true;
+  const at=remove?start-1:start,delta=remove?-1:1;
+  releaseEditorHold();editorTarget='header';heading.focus({preventScroll:true});
+  heading.setRangeText(remove?'':'\t',at,remove?start:at,'preserve');
+  heading.setSelectionRange(start+delta,end+delta,direction);
+  // Keep cursor-anchored header artwork attached to the same words.
+  const sheet=activeSheet();
+  if(sheet?.headerMedia)sheet.headerMedia=sheet.headerMedia.map(item=>Number.isInteger(item.anchor)&&item.anchor>=start?{...item,anchor:Math.max(0,item.anchor+delta)}:item);
+  save();updateTools();return true;
+}
+function headerTabDisplay(value){return String(value??'').replace(/\t/g,'    ');}
 function headerCommand(name){
+  if(name==='indent'||name==='outdent')return changeHeaderIndent(name==='outdent');
   const computed=getComputedStyle(heading);
   if(name==='bold')heading.style.fontWeight=Number(computed.fontWeight)>=600?'400':'700';
   else if(name==='italic')heading.style.fontStyle=computed.fontStyle==='normal'?'italic':'normal';
@@ -319,7 +335,7 @@ function sanitizeHeaderMedia(value){
   return value.slice(0,24).filter(item=>item&&typeof item.src==='string'&&item.src.length<=Math.ceil(10*1024*1024*4/3)+100&&validImage(item.src)&&sourceBytes(item.src)<=10*1024*1024)
     .map(item=>{
       const position=['left','right','below','next','next-left'].includes(item.position)?item.position:'right';
-      const size=Math.max(5,Math.min(position==='below'?100:40,Number.isFinite(item.size)?Math.round(item.size):25));
+      const size=Math.max(5,Math.min(100,Number.isFinite(item.size)?Math.round(item.size):25));
       return {src:item.src,alt:typeof item.alt==='string'?item.alt.slice(0,180):'Header image',position,size,layer:item.layer==='front'?'front':'behind',...((position==='next'||position==='next-left')?{anchor:Number.isInteger(item.anchor)?Math.max(0,Math.min(160,item.anchor)):160}:{})};
     });
 }
@@ -523,6 +539,7 @@ function layout() {
   const endOfInk=Math.max(noteRect.bottom,...[...notes.querySelectorAll('img[data-image-layout]')].filter(img=>fixedImageTop(img)===null&&['front','behind'].includes(imagePlacement(img))).map(img=>img.getBoundingClientRect().bottom));
   if(endOfInk>noteRect.bottom+1)notes.style.minHeight=Math.ceil(endOfInk-noteRect.top)+'px';
   refreshBesideArtwork();
+  notesViewport.style.setProperty('--rule-width',Math.max(notesViewport.clientWidth,notes.scrollWidth)+'px');
   refreshPageImagePicker();
   syncOverflowBar(notesViewport,notesScroll,notesScrollStrip);
   globalThis.NotebookPageInk?.refresh();
@@ -540,6 +557,7 @@ function changed(saveContent=true) {
 // Artwork-only edits do not touch table themes, margins, text, line spacing,
 // or the ruled-paper background. The existing data is merely saved.
 function artworkChanged(){
+  refreshBesideArtwork();
   refreshPageImagePicker();
   globalThis.NotebookPageInk?.refresh();
   save(false);
@@ -818,7 +836,7 @@ document.addEventListener('paste',e=>{
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
 heading.addEventListener('input', () => { save(); if(heading.selectionEnd===heading.value.length && headingViewport.scrollWidth>headingViewport.clientWidth) headingViewport.scrollLeft=headingViewport.scrollWidth; });
 heading.addEventListener('focus',updateTools);
-heading.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name&&inlineStyleCommands.has(name)){e.preventDefault();headerCommand(name);}});
+heading.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing){e.preventDefault();changeHeaderIndent(e.shiftKey);return;}const name=styleShortcut(e);if(name&&inlineStyleCommands.has(name)){e.preventDefault();headerCommand(name);}});
 notes.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name){e.preventDefault();e.stopImmediatePropagation();capture();command(name);}},true);
 notes.addEventListener('beforeinput',e=>{const name=({formatBold:'bold',formatItalic:'italic',formatUnderline:'underline',formatStrikeThrough:'strikeThrough'})[e.inputType];if(name&&e.cancelable&&!e.isComposing){e.preventDefault();capture();command(name);}},true);
 for (const b of document.querySelectorAll('.toolbox button:is([data-command],#removeFormat,#textSize,#fontFamily,#textColor,#textHighlight,#link,#table,#tableDesign,#resizeImage,#addImage,#pasteImage,#pasteCutItem,#addDrawing,#pasteDrawing)')) b.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)e.preventDefault();});
@@ -2061,19 +2079,13 @@ function besideSlot(rects,area,y,side,wanted,ratio){
   return best;
 }
 function nextTextSlot(rects,area,x,y,wanted,ratio,side='right'){
-  const gap=4,left=side==='left',edge=left?Math.min(area.right,x-gap):Math.max(area.left,x+gap);
-  const max=Math.min(wanted,left?edge-area.left:area.right-edge,Math.max(0,area.bottom-y)*ratio);
-  const minimum=Math.min(16,Math.max(4,wanted));
-  const fit=width=>{
-    const height=width/ratio,start=left?edge-width:edge;
-    return rects.some(r=>r.bottom>y-1&&r.top<y+height+1&&r.right>start-2&&r.left<start+width+2)?null:{x:start,y,width,height};
-  };
-  if(max<minimum)return null;
-  let best=fit(minimum);if(!best)return null;
-  const full=fit(max);if(full)return full;
-  let low=minimum,high=max;
-  for(let i=0;i<12;i++){const mid=(low+high)/2,slot=fit(mid);if(slot){best=slot;low=mid;}else high=mid;}
-  return best;
+  // Text and table occupancy must not reduce the requested artwork size.
+  // If the text anchor is too close to an edge, slide the full-size overlay
+  // inward. Only the physical paper dimensions constrain the image.
+  const width=Math.min(wanted,area.right-area.left,area.bottom*ratio);
+  if(width<=0)return null;
+  const height=width/ratio,gap=4,desired=side==='left'?x-gap-width:x+gap;
+  return {x:Math.max(area.left,Math.min(area.right-width,desired)),y:Math.max(0,Math.min(area.bottom-height,y)),width,height};
 }
 function artworkTextOffset(range,after=false){
   if(!inNotes(range))return null;
@@ -2092,18 +2104,15 @@ function besideGeometry(img,range,alignment,ratio,preferredTop=null,requestedWid
   const root=notes.getBoundingClientRect(),rects=[];
   if(!root.width||!root.height)return null;
   const add=r=>{if(r.width>0&&r.height>0)rects.push({left:r.left-root.left,right:r.right-root.left,top:r.top-root.top,bottom:r.bottom-root.top});};
+  if(!nextAlignment(alignment)){
   const walker=document.createTreeWalker(notes,NodeFilter.SHOW_TEXT);let node;
   while((node=walker.nextNode())){
     if(!node.data.trim()||node.parentElement?.closest('table'))continue;
     const r=document.createRange();
-    if(nextAlignment(alignment)){
-      for(const word of node.data.matchAll(/\S+/gu)){
-        r.setStart(node,word.index);r.setEnd(node,word.index+word[0].length);
-        for(const b of r.getClientRects())add(b);
-      }
-    }else {r.selectNodeContents(node);for(const b of r.getClientRects())add(b);}
+    r.selectNodeContents(node);for(const b of r.getClientRects())add(b);
   }
   for(const t of notes.querySelectorAll('table,img'))if(t!==img)add(t.getBoundingClientRect());
+  }
   const line=inNotes(range)?range.cloneRange():null;
   if(line)line.collapse(alignment!=='next-text');
   let lineRect=line?.getBoundingClientRect();
@@ -2111,12 +2120,13 @@ function besideGeometry(img,range,alignment,ratio,preferredTop=null,requestedWid
     const boxes=range.getClientRects();lineRect=boxes.length?boxes[alignment==='next-text-left'?0:boxes.length-1]:lineRect;
   }
   const y=Math.max(0,Math.min(root.height-1,lineRect?.height?lineRect.top-root.top:preferredTop??0));
-  // Keep a small margin on each edge. Tables are treated as indivisible
-  // occupied rectangles, so a side placement will never cover their cells.
-  const area={left:4,right:Math.max(4,root.width-4),bottom:root.height};
+  // Keep a small margin on each edge. Legacy beside-line placements use
+  // occupied rectangles; exact next-to-text placements keep their size.
+  const margins=getComputedStyle(notes),left=Math.min(root.width/2,parseFloat(margins.paddingLeft)||0),right=Math.max(left,root.width-(parseFloat(margins.paddingRight)||0));
+  const area={left,right,bottom:root.height};
   const wanted=root.width*(requestedWidth??imageWidth(img)??25)/100,aspect=Math.max(.05,Math.min(100,ratio||1));
-  if(nextAlignment(alignment)&&!lineRect?.height)return null;
-  const slot=nextAlignment(alignment)?nextTextSlot(rects,area,(alignment==='next-text-left'?lineRect.left:lineRect.right)-root.left,y,wanted,aspect,alignment==='next-text-left'?'left':'right'):besideSlot(rects,area,y,alignment,wanted,aspect);
+  const anchor=lineRect?.height?(alignment==='next-text-left'?lineRect.left:lineRect.right)-root.left:alignment==='next-text-left'?area.left:area.right;
+  const slot=nextAlignment(alignment)?nextTextSlot(rects,area,anchor,y,wanted,aspect,alignment==='next-text-left'?'left':'right'):besideSlot(rects,area,y,alignment,wanted,aspect);
   if(!slot)return null;
   return {top:Math.round(slot.y),x:Math.round(slot.x/root.width*10000)/100,fit:Math.floor(slot.width/root.width*10000)/100};
 }
@@ -2137,7 +2147,7 @@ function refreshBesideArtwork(){
     const slot=besideGeometry(img,range,imageAlignment(img),ratio,fixedImageTop(img));
     applyImagePlacementStyle(img);
     if(slot){
-      img.style.left=slot.x+'%';img.style.maxWidth='min('+slot.fit+'%, var(--notebook-content-width,100%))';
+      img.style.left=slot.x+'%';img.style.maxWidth=nextAlignment(imageAlignment(img))?slot.fit+'%':'min('+slot.fit+'%, var(--notebook-content-width,100%))';
       img.style.top='min('+slot.top+'px, max(0px, calc(100% - 4px)))';
       img.style.maxHeight='max(1px, calc(100% - min('+slot.top+'px, max(0px, calc(100% - 4px)))))';
     }else{
@@ -2233,8 +2243,8 @@ function refreshImageDialog(){
   if(!imageDraft.header&&fixed&&!['front','behind'].includes(chosenImagePlacement)){
     chosenImagePlacement='front';$('imagePlacement').value='front';
   }
-  const header=!!imageDraft.header,side=header&&$('headerImagePlacement').value!=='below',max=side?40:100,min=header?5:1;
-  for(const option of $('imageSizeSelect').options)option.disabled=header&&(option.value==='original'||(side&&Number(option.value)>40));
+  const header=!!imageDraft.header,max=100,min=header?5:1;
+  for(const option of $('imageSizeSelect').options)option.disabled=header&&option.value==='original';
   $('customImageWidth').min=String(min);$('customImageWidth').max=String(max);
   if(header&&(chosenWidth()===null||chosenWidth()>max)){
     $('imageSizeSelect').value='custom';$('customImageWidth').value=String(Math.min(max,25));
@@ -2254,7 +2264,7 @@ function refreshImageDialog(){
   $('headerImagePlacement').hidden=!header;$('headerImagePlacementLabel').hidden=!header;
   $('headerImagePlacement').disabled=imageBusy||!header;
   const hints={block:'The picture takes its own line and may move text.',inline:'Insert at the cursor alongside text. Reduce the width to fit.', 'wrap-left':'Text flows to the right of the image.', 'wrap-right':'Text flows to the left of the image.', front:'Place the image over the page without moving text or tables.', behind:'Place behind text without moving it. Select the image again from Notebook tools.'};
-  $('imagePlacementHint').textContent=header?'Insert into the header without shifting or replacing the title. '+(side?'Side placement supports widths of 5–40%.':'Below-title placement supports widths of 5–100%.'):nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Only existing blank space is used; text does not move.':besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':hints[chosenImagePlacement];
+  $('imagePlacementHint').textContent=header?'Keep the chosen width (5–100% of paper). Artwork can overlap the title and notes without shifting them.':nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Keeps the chosen size. May overlap text or tables without moving them.':besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':hints[chosenImagePlacement];
   const bytes=imageDraft.bytes, tooBig=bytes>IMAGE_LIMIT;
   $('imageDetails').textContent=`${imageDraft.pixelWidth} × ${imageDraft.pixelHeight} px · ${prettyBytes(bytes)}`;
   $('imageCompression').hidden=imageDraft.mode==='resize'||!tooBig;
@@ -2320,7 +2330,7 @@ async function prepareNotebookImage(file,target,alt='Pasted image'){
   const probe=new Image();probe.src=src;await probe.decode();
   if(activeSheet()!==target.sheet)throw Error('The active page changed. Please paste or choose the image again.');
   if(document.querySelector('dialog[open]'))throw Error('Close the open dialog and try again.');
-  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},25,(!target.header&&target.range)?'next-text':'right',target.header?'block':'front');
+  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,(!target.header&&target.range)?'next-text':'right',target.header?'block':'front');
 }
 async function prepareClipboardImage(file,source,target){
   if(clipboardImagePending||imageDialog.open)return;
@@ -2439,7 +2449,7 @@ $('imageSizeForm').addEventListener('submit',async e=>{
     if(fixed&&besideAlignment(chosenImageAlignment)){
       sideRange=artworkRangeAtOffset(imageNumber(d.img,'data-image-anchor',10000000))|| (inNotes(d.range)?d.range:null);
       sideSlot=besideGeometry(d.img,sideRange,chosenImageAlignment,d.pixelWidth/Math.max(1,d.pixelHeight),fixedImageTop(d.img),w??25);
-      if(!sideSlot){$('imageSizeError').textContent='Not enough blank space next to that text. Choose a different position.';$('imageSizeError').hidden=false;return;}
+      if(!sideSlot){$('imageSizeError').textContent='Unable to measure the paper. Try again.';$('imageSizeError').hidden=false;return;}
     }
     const original=imagePlacement(d.img),order=original===chosenImagePlacement?imageLayerOrder(d.img):nextImageLayer(chosenImagePlacement);
     d.img.style.width=w===null?'':w+'%';setImageAlignment(d.img,chosenImageAlignment);setImagePlacement(d.img,chosenImagePlacement,order);
@@ -2449,10 +2459,10 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   }
   if(d.bytes>IMAGE_LIMIT)return;
   if(d.header){
-    const position=$('headerImagePlacement').value,max=position==='below'?100:40;
+    const position=$('headerImagePlacement').value,max=100;
     if(!Number.isInteger(w)||w<5||w>max)return;
     if(globalThis.NotebookHeaderMedia?.add(d.src,d.alt,position,w,'behind',position==='next-left'?d.headerAnchorLeft:d.headerAnchor)){imageDialog.close();return;}
-    $('imageSizeError').textContent='The header image could not fit next to the selected text. Select the beginning or end of the title, or choose another position.';$('imageSizeError').hidden=false;return;
+    $('imageSizeError').textContent='Unable to add the header image. Check the image format and header item limit.';$('imageSizeError').hidden=false;return;
   }
   savedRange=inNotes(d.range)?d.range:null;selectImage(null);
   const img=document.createElement('img');img.src=d.src;img.alt=d.alt;img.draggable=false;
@@ -2460,7 +2470,7 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   const layer=chosenImagePlacement==='behind'?'behind':'front';
   setImagePlacement(img,layer,nextImageLayer(layer));
   if(!placeImageAtRange(img,savedRange,d.pixelWidth/Math.max(1,d.pixelHeight))){
-    $('imageSizeError').textContent='Not enough blank space on that side of the selected text. Select another spot or choose a regular overlay position.';$('imageSizeError').hidden=false;return;
+    $('imageSizeError').textContent='Unable to measure the paper. Try again.';$('imageSizeError').hidden=false;return;
   }
   imageDialog.close();
   if(saveWorker)await saveWorker;
@@ -3018,6 +3028,7 @@ function refreshNotesOverflow(){
   const cs=getComputedStyle(notes);
   const available=Math.max(0,notesViewport.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight));
   notesViewport.style.setProperty('--notebook-content-width',`${available}px`);
+  notes.style.setProperty('--artwork-left-margin',cs.paddingLeft);notes.style.setProperty('--artwork-right-margin',cs.paddingRight);
   // Keep existing desktop column geometry unless a complete word cannot fit.
   for(const t of notes.querySelectorAll('table'))t.classList.remove('needs-horizontal-room');
   for(const t of notes.querySelectorAll('table')){
@@ -3029,7 +3040,7 @@ function refreshHeaderHighlight(){
   heading.style.setProperty('--header-highlight',color||'transparent');
   const cs=getComputedStyle(heading);
   if(headerMeasure)headerMeasure.font=`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const textWidth=Math.ceil(headerMeasure?headerMeasure.measureText(heading.value).width:heading.value.length*parseFloat(cs.fontSize)*.6);
+  const textWidth=Math.ceil(headerMeasure?headerMeasure.measureText(headerTabDisplay(heading.value)).width:headerTabDisplay(heading.value).length*parseFloat(cs.fontSize)*.6);
   const available=headingViewport.clientWidth;
   if(available>0){
     const width=textWidth+6>available?textWidth+6:available;
