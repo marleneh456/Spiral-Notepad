@@ -91,7 +91,8 @@ function border(ctx,r,s){
 async function renderPDF(root,heading,source,prepare){
   const liveStyle=getComputedStyle(root),hs=getComputedStyle(heading);
   const headerFormat={fontStyle:hs.fontStyle,fontWeight:hs.fontWeight,fontSize:hs.fontSize,fontFamily:hs.fontFamily,color:hs.color};
-  const headerDecoration=hs.textDecorationLine,headerHighlight=heading.style.backgroundColor||'',headerHeight=heading.closest('.paper-header').offsetHeight;
+  const headerDecoration=hs.textDecorationLine,headerHighlight=heading.style.backgroundColor||'',headerRoot=heading.closest('.paper-header');
+  const headerImages=source.page.headerMedia?.length?[...headerRoot.querySelectorAll('img[data-header-media]')]:[];
   const host=document.createElement('div');host.style.cssText='position:fixed;left:-100000px;top:0;pointer-events:none;z-index:-1;';
   const clone=root.cloneNode(false);clone.removeAttribute('contenteditable');clone.removeAttribute('data-placeholder');clone.removeAttribute('role');clone.innerHTML=source.page.html;
   clone.style.width=Math.ceil(Math.max(root.clientWidth,root.scrollWidth))+'px';clone.style.minWidth='0';clone.style.minHeight='0';clone.style.height='auto';clone.style.overflow='visible';
@@ -100,18 +101,41 @@ async function renderPDF(root,heading,source,prepare){
   host.append(clone);document.body.append(host);
   try{
     prepare(clone);
-    await Promise.all([...clone.querySelectorAll('img')].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));
-    const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=source.page.heading?Math.max(75,headerHeight):0;
+    await Promise.all([...clone.querySelectorAll('img'),...headerImages].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));
+    const liveOrigin=root.getBoundingClientRect();
+    const liveFixed=[...root.querySelectorAll('img[data-image-top]')],cloneFixed=[...clone.querySelectorAll('img[data-image-top]')];
+    cloneFixed.forEach((img,i)=>{
+      const live=liveFixed[i],box=live?.getBoundingClientRect();if(!box)return;
+      if(live.hasAttribute('data-image-x')&&Number(getComputedStyle(live).zIndex)<0)img.setAttribute('data-image-layout','behind');
+      Object.assign(img.style,{top:(box.top-liveOrigin.top)+'px',left:(box.left-liveOrigin.left)+'px',right:'auto',transform:'none',width:box.width+'px',height:box.height+'px',maxHeight:'none',maxWidth:'none'});
+    });
+    const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=(source.page.heading||headerImages.length||source.page.ink?.some?.(mark=>mark?.region==='header'))?Math.max(75,headerRoot.offsetHeight):0;
+    const headerRect=headerRoot.getBoundingClientRect(),headerScale=width/Math.max(1,headerRect.width);
+    const titleRect=heading.parentElement.getBoundingClientRect();
+    const titleArea=headerImages.length?{x:(titleRect.left-headerRect.left)*headerScale,y:titleRect.top-headerRect.top,w:titleRect.width*headerScale,h:titleRect.height}:{x:0,y:0,w:width,h:headerH};
+    const titleCenter=titleArea.x+titleArea.w/2;
     const pageBg=getComputedStyle(root.closest('.paper')).backgroundColor||'#fbfaf6',rule=getComputedStyle(root).getPropertyValue('--rule').trim()||'#bdc5c9',step=parseFloat(liveStyle.lineHeight)||32;
     const rect=r=>({x:r.left-origin.left,y:r.top-origin.top+headerH,w:r.width,h:r.height});
-    const commands=[],intervals=[],borders=[];let maxY=headerH;
+    const commands=[],intervals=[],borders=[],backImages=[],frontImages=[];let maxY=headerH;
+    const drawContained=(ctx,img,r)=>{
+      const scale=Math.min(r.w/img.naturalWidth,r.h/img.naturalHeight),w=img.naturalWidth*scale,h=img.naturalHeight*scale;
+      ctx.drawImage(img,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);
+    };
     const push=(r,draw,protect=false)=>{if(r.w<=0||r.h<=0)return;commands.push({r,draw});maxY=Math.max(maxY,r.y+r.h);if(protect)intervals.push([r.y,r.y+r.h]);};
     if(headerH){
       const title=source.page.heading,style=headerFormat;
+      for(const img of headerImages){
+        if(!img.complete||!img.naturalWidth)continue;
+        const box=img.getBoundingClientRect();
+        const r={x:(box.left-headerRect.left)*headerScale,y:box.top-headerRect.top,w:box.width*headerScale,h:box.height};
+        if(img.dataset.headerMediaLayer==='front')frontImages.push({r,draw:ctx=>drawContained(ctx,img,r),order:0});
+        else push(r,ctx=>drawContained(ctx,img,r),true);
+      }
       push({x:0,y:0,w:width,h:headerH},ctx=>{
-        font(ctx,style);const w=ctx.measureText(title).width;const x=Math.max(8,(width-w)/2),h=parseFloat(style.fontSize)*1.3;
-        ctx.save();if(w>width-16){ctx.translate(width/2,0);ctx.scale((width-16)/w,1);ctx.translate(-width/2,0);}
-        drawText(ctx,title,(width-w)/2,(headerH-h)/2,w,h,style,headerDecoration,headerHighlight);ctx.restore();
+        font(ctx,style);const w=ctx.measureText(title).width,h=parseFloat(style.fontSize)*1.3;
+        const available=Math.max(1,titleArea.w-(headerImages.length?8:16));
+        ctx.save();if(w>available){ctx.translate(titleCenter,0);ctx.scale(available/w,1);ctx.translate(-titleCenter,0);}
+        drawText(ctx,title,titleCenter-w/2,titleArea.y+(titleArea.h-h)/2,w,h,style,headerDecoration,headerHighlight);ctx.restore();
         ctx.fillStyle=rule;ctx.fillRect(0,headerH-1,width,1);
       },true);
     }
@@ -120,7 +144,19 @@ async function renderPDF(root,heading,source,prepare){
       if(s.display==='none'||s.visibility==='hidden')return;
       const r=rect(el.getBoundingClientRect());
       if(visibleColor(s.backgroundColor))for(const box of el.getClientRects()){const b=rect(box);push(b,ctx=>{ctx.fillStyle=s.backgroundColor;ctx.fillRect(b.x,b.y,b.w,b.h);});}
-      if(tag==='IMG'){if(el.complete&&el.naturalWidth)push(r,ctx=>ctx.drawImage(el,r.x,r.y,r.w,r.h),true);return;}
+      if(tag==='IMG'){
+        if(el.complete&&el.naturalWidth){
+          const placement=el.getAttribute('data-image-layout'),draw=ctx=>el.hasAttribute('data-image-top')?drawContained(ctx,el,r):ctx.drawImage(el,r.x,r.y,r.w,r.h);
+          if(placement==='front'||placement==='behind'){
+            if(r.w>0&&r.h>0){
+              const layer=placement==='front'?frontImages:backImages;
+              layer.push({r,draw,order:Number(el.getAttribute('data-image-order'))||0});
+              maxY=Math.max(maxY,r.y+r.h);
+            }
+          }else push(r,draw,true);
+        }
+        return;
+      }
       if(tag==='TR'&&r.h>0)intervals.push([r.y,r.y+r.h]);
       if(tag==='LI'&&s.listStyleType!=='none'){
         const parent=el.parentElement,idx=[...parent.children].filter(x=>x.tagName==='LI').indexOf(el)+1;
@@ -143,7 +179,26 @@ async function renderPDF(root,heading,source,prepare){
       }
       if(tag==='TD'||tag==='TH')borders.push({r,draw:ctx=>border(ctx,r,s)});
     }
-    visit(clone);maxY=Math.max(maxY+12,Math.min(headerH+step*3,headerH+clone.scrollHeight));
+    visit(clone);
+    backImages.sort((a,b)=>a.order-b.order);frontImages.sort((a,b)=>a.order-b.order);
+    const safeInk=globalThis.NotebookInk?.sanitize(source.page.ink)||[];
+    const pageInk=globalThis.NotebookInk?.project(clone,safeInk)||[];
+    let headerInk=[];
+    if(headerH&&safeInk.some(mark=>mark.region==='header')){
+      const measureCanvas=document.createElement('canvas'),measureContext=measureCanvas.getContext('2d');
+      font(measureContext,headerFormat);
+      const title=String(source.page.heading||''),fullWidth=measureContext.measureText(title).width;
+      const available=Math.max(1,titleArea.w-(headerImages.length?8:16)),scale=fullWidth>available?available/fullWidth:1;
+      const textHeight=parseFloat(headerFormat.fontSize)*1.3;
+      const model=globalThis.NotebookInk.headerGeometry(title,width,headerH,titleCenter-fullWidth*scale/2,titleArea.y+(titleArea.h-textHeight)/2,textHeight,text=>measureContext.measureText(text).width*scale);
+      headerInk=globalThis.NotebookInk.projectModel(model,safeInk);
+    }
+    for(const entry of pageInk){
+      const r=globalThis.NotebookInk.box(entry.paths.flat());
+      maxY=Math.max(maxY,r.bottom+headerH+entry.mark.width);
+      if(r.bottom>r.top)intervals.push([Math.max(0,r.top+headerH-entry.mark.width),r.bottom+headerH+entry.mark.width]);
+    }
+    maxY=Math.max(maxY+12,Math.min(headerH+step*3,headerH+clone.scrollHeight));
     // Letter-size pages; move a break above a row, line or image when it fits
     // on one page, otherwise split a genuinely oversized item.
     const maxHeight=width*792/612,images=[];let top=0;
@@ -169,8 +224,12 @@ async function renderPDF(root,heading,source,prepare){
       // Never draw content from the next sheet into the blank section after
       // a protected row/image break, even though the paper itself continues.
       ctx.save();ctx.beginPath();ctx.rect(0,top,width,height);ctx.clip();
+      for(const cmd of backImages)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of commands)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of borders)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
+      for(const cmd of frontImages)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
+      globalThis.NotebookInk?.paint(ctx,pageInk,headerH);
+      globalThis.NotebookInk?.paint(ctx,headerInk,0);
       ctx.restore();
       images.push({width:c.width,height:c.height,logicalWidth:fullWidth,logicalHeight:fullHeight,data:jpegBytes(c)});c.width=c.height=1;top=bottom;
     }

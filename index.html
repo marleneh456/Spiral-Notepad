@@ -2,12 +2,33 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=drawing-shapes-2"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-pdf-fullbleed.js?v=fullbleed-3" defer></script><script src="script.js?v=drawing-1" defer></script><script src="notebook-drawing.js?v=2" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=drawing-resize-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=2" defer></script><script src="notebook-pdf-fullbleed.js?v=beside-artwork-1" defer></script><script src="script.js?v=next-text-2" defer></script><script src="notebook-drawing.js?v=12" defer></script><script src="notebook-header-media.js?v=7" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
   <div class="layout">
     <header class="toolbar"><div class="app-name"><span class="app-title">Spiral Notepad</span><span class="offline">Offline</span></div></header>
+    <aside id="pageInkToolbar" class="annotation-panel page-ink-toolbar" aria-label="Annotation tools">
+      <h2><span class="ink-heading-full">Annotation tools</span><span class="ink-heading-short" aria-hidden="true">Ink</span></h2>
+          <button id="pageInkToggle" type="button" class="wide" aria-pressed="false" aria-label="Annotate words on page">Annotate</button>
+          <div id="pageInkControls" class="page-ink-controls" hidden>
+            <div class="page-ink-tools" role="group" aria-label="Page annotation tools">
+              <button type="button" data-ink-tool="pen" aria-pressed="true">Pen</button>
+              <button type="button" data-ink-tool="line" aria-pressed="false">Line</button>
+              <button type="button" data-ink-tool="circle" aria-pressed="false">Circle</button>
+              <button type="button" data-ink-tool="move" aria-pressed="false">Move</button>
+              <button type="button" data-ink-tool="eraser" aria-pressed="false">Eraser</button>
+            </div>
+            <label class="ink-color-label">Color <input type="color" id="pageInkColor" value="#df2029" aria-label="Annotation color"></label>
+            <label class="ink-size-label">Size <input type="range" id="pageInkWidth" min="1" max="20" value="3" aria-label="Annotation pen width"><output id="pageInkWidthValue">3 px</output></label>
+            <div class="page-ink-tools">
+              <button type="button" id="pageInkUndo" disabled>Undo</button>
+              <button type="button" id="pageInkRedo" disabled>Redo</button>
+              <button type="button" id="pageInkClear" disabled>Clear ink</button>
+            </div>
+            <p id="pageInkStatus" role="status" aria-live="polite"></p>
+          </div>
+        </aside>
     <div class="notebook-column">
       <div class="divider-strip" id="dividerStrip" aria-label="Notebook dividers">
         <input id="tabScrollbar" class="tab-scrollbar" type="range" min="0" max="10000" value="0" step="1" aria-label="Scroll notebook tabs" aria-controls="notebookTabs" hidden>
@@ -17,12 +38,15 @@
       <div class="notebook" id="notebookPanel" role="tabpanel">
         <div class="binding" id="binding" aria-hidden="true"></div>
         <section class="paper" aria-label="Notebook paper">
-          <header class="paper-header">
-            <div id="headingViewport" class="notebook-scroll-viewport"><input id="heading" type="text" aria-label="Notebook header" autocomplete="off" maxlength="160"></div>
+          <header class="paper-header" id="notebookHeader">
+            <div class="header-main-row"><div id="headerMediaLeft" class="header-media-side" hidden></div><div id="headingViewport" class="notebook-scroll-viewport"><input id="heading" type="text" aria-label="Notebook header" autocomplete="off" maxlength="160"></div><div id="headerMediaRight" class="header-media-side" hidden></div></div>
             <input id="headingScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook header horizontally" aria-controls="headingViewport" hidden>
+            <div id="headerMediaNext" class="header-media-next" hidden></div>
+            <div id="headerMediaBelow" class="header-media-below" hidden></div>
+            <svg id="headerInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
           </header>
           <div id="notesScrollStrip" class="notes-scroll-strip" hidden><input id="notesScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook text horizontally" aria-controls="notesViewport"></div>
-          <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div></div>
+          <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div><svg id="pageInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div>
         </section>
       </div>
       <nav class="page-navigation" aria-label="Notebook page navigation">
@@ -81,21 +105,42 @@
         <div class="tool-grid two"><button type="button" data-command="outdent" title="Remove one tab before selected text (Shift+Tab)" aria-keyshortcuts="Shift+Tab">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent" title="Insert one tab before selected text (Tab)" aria-keyshortcuts="Tab">⇥ <span>Increase indent</span></button></div>
         <p class="indent-hint">Select text, then press Tab or Shift+Tab. Only the selection start is indented.</p>
       </section>
+      <section class="tool-section header-media-tools"><h3>Header images and drawings</h3>
+        <button class="wide" id="addHeaderImage" type="button">Add header image</button>
+        <input id="headerImageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
+        <button class="wide" id="addHeaderDrawing" type="button">Add header drawing</button>
+        <button class="wide" id="pasteHeaderMedia" type="button">Paste into header</button>
+        <label for="headerMediaSelect">Select header image or drawing</label>
+        <select id="headerMediaSelect"><option value="">Choose an item</option></select>
+        <div id="headerMediaActions" hidden>
+          <label for="headerMediaPosition">Position</label>
+          <select id="headerMediaPosition"><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
+          <label for="headerMediaLayer">Layer</label><select id="headerMediaLayer"><option value="behind">Behind title</option><option value="front">In front of title</option></select>
+          <label for="headerMediaSize">Size <output id="headerMediaSizeValue"></output></label>
+          <input id="headerMediaSize" type="range" min="5" max="40" value="25">
+          <button class="wide" id="editHeaderDrawing" type="button" hidden>Edit drawing</button>
+          <button class="wide" id="copyHeaderMedia" type="button">Copy item</button>
+          <button class="wide danger" id="removeHeaderMedia" type="button">Remove item</button>
+        </div>
+        <p class="indent-hint" id="headerMediaStatus" role="status" aria-live="polite"></p>
+      </section>
       <section class="tool-section drawing-tools"><h3>Drawing</h3>
         <button class="wide" type="button" id="addDrawing"><span class="tool-icon" aria-hidden="true">✎</span> Add drawing</button>
         <button class="wide" type="button" id="editDrawing" disabled>Edit selected drawing</button>
         <button class="wide" type="button" id="pasteDrawing">Paste drawing</button>
-        <p class="indent-hint">Draw with a mouse, finger or stylus. Tap a saved drawing to copy it, then paste on any page.</p>
+        <p class="indent-hint">Highlight the header to add a drawing there, or tap the notes to draw on the paper.</p>
       </section>
       <section class="tool-section"><h3>Insert</h3>
         <button class="wide" type="button" id="addImage" aria-describedby="imageLimitWarning"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg> Add image</button>
         <button class="wide" type="button" id="pasteImage" aria-describedby="pasteImageHint"><svg class="tool-icon image-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="m7 19 4-4 3 3 3-4"/></svg> Paste image</button>
-        <p class="indent-hint" id="pasteImageHint">Copy an image, then paste on the paper (Ctrl+V, Command+V or touch Paste), or use Paste image.</p>
+        <p class="indent-hint" id="pasteImageHint">Highlight the header or tap the notes before adding or pasting an image.</p>
         <div class="image-limit-warning" id="imageLimitWarning">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10.3 4.5 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3v1"/></svg>
           <div><strong>Maximum image size: 10 MiB</strong><span>Per image. You can reduce large still images before inserting. Display size alone does not reduce storage usage.</span></div>
         </div>
-        <button class="wide" type="button" id="resizeImage" disabled><span class="tool-icon" aria-hidden="true">↔</span> Image size and alignment</button>
+        <label for="pageImageSelect">Select a picture or drawing</label>
+        <select id="pageImageSelect" aria-label="Select a picture or drawing, including behind text"><option value="">Choose image or drawing</option></select>
+        <button class="wide" type="button" id="resizeImage" disabled><span class="tool-icon" aria-hidden="true">↔</span> Image size and layout</button>
         <button class="wide" type="button" id="pasteCutItem"><span class="tool-icon" aria-hidden="true">▤</span> Paste copied or cut item</button>
         <p id="cutClipboardStatus" class="indent-hint" role="status" aria-live="polite">Copy or cut images, tables or selected cells to reuse them here.</p>
         <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
@@ -121,6 +166,7 @@
     <label class="drawing-width-label">Size <input id="drawingWidth" type="range" min="1" max="48" value="5" aria-label="Brush size"><output id="drawingWidthValue">5 px</output></label>
     <div class="drawing-buttons" role="group" aria-label="Drawing tools">
       <button type="button" id="drawingPen" aria-pressed="true">Pen</button>
+      <button type="button" id="drawingMove" aria-pressed="false">Move</button>
       <button type="button" id="drawingEraser" aria-pressed="false">Eraser</button>
       <button type="button" id="drawingUndo" disabled>Undo</button>
       <button type="button" id="drawingRedo" disabled>Redo</button>
@@ -159,13 +205,16 @@
     </div>
     <span class="indent-hint" id="drawingShapeHint">Choose a shape, then drag to resize it.</span>
   </div>
-  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw using a mouse, touch or pen."></canvas></div>
+  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw, move or resize objects using a mouse, touch or pen."></canvas><div id="drawingMoveOutline" hidden aria-hidden="true"><span class="drawing-resize-handle" data-resize-handle="nw"></span><span class="drawing-resize-handle" data-resize-handle="ne"></span><span class="drawing-resize-handle" data-resize-handle="sw"></span><span class="drawing-resize-handle" data-resize-handle="se"></span><span class="drawing-resize-handle" data-resize-handle="n"></span><span class="drawing-resize-handle" data-resize-handle="s"></span><span class="drawing-resize-handle" data-resize-handle="e"></span><span class="drawing-resize-handle" data-resize-handle="w"></span></div></div>
   <div class="drawing-clipboard">
     <button type="button" id="drawingCopy">Copy drawing</button>
     <button type="button" id="drawingPaste">Paste drawing</button>
     <span class="indent-hint">Ctrl/⌘ + C / V or tap the buttons.</span>
   </div>
   <p id="drawingStatus" role="status" aria-live="polite"></p>
+  <label class="drawing-placement-label" id="drawingHeaderPlacementLabel" hidden>Header placement <select id="drawingHeaderPlacement"><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select></label>
+  <label class="drawing-placement-label" id="drawingBodyPositionLabel" hidden>Position <select id="drawingBodyPosition"><option value="next-text">Next to text — Right</option><option value="next-text-left">Next to text — Left</option><option value="right">Right edge</option><option value="left">Left edge</option><option value="center">Center</option></select></label>
+  <label class="drawing-placement-label" id="drawingPlacementLabel">Placement <select id="drawingPlacement"><option value="front">In front of text (no shifting)</option><option value="behind">Behind text (no shifting)</option></select></label>
   <div class="dialog-actions"><button type="button" id="drawingCancelBottom">Cancel</button><button class="primary" type="button" id="drawingInsert">Insert drawing</button></div>
 </dialog>
 <dialog id="pdfImportDialog" aria-labelledby="pdfImportTitle">
@@ -296,7 +345,7 @@
 </dialog>
 <dialog id="imageDialog" aria-labelledby="imageDialogTitle">
   <form id="imageSizeForm">
-    <h2 id="imageDialogTitle">Image size and alignment</h2>
+    <h2 id="imageDialogTitle">Image size and layout</h2>
     <div class="image-size-preview"><img id="imageSizePreview" alt="Image preview"></div>
     <p id="imageDetails" class="image-details"></p>
     <label class="image-size-label" for="imageSizeSelect">Display size</label>
@@ -309,12 +358,18 @@
       <option value="custom">Custom width</option>
     </select>
     <label id="customImageWidthLabel" class="custom-image-width" hidden>Width (% of paper)<input id="customImageWidth" type="number" min="1" max="100" step="1" value="50"></label>
+    <label id="headerImagePlacementLabel" class="image-size-label" for="headerImagePlacement" hidden>Header placement</label>
+    <select id="headerImagePlacement" hidden><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
+    <label id="bodyImagePlacementLabel" class="image-size-label image-placement-label" for="imagePlacement">Text wrapping and layer</label>
+    <select id="imagePlacement"><option value="block">Own line (moves text)</option><option value="inline">In line with text</option><option value="wrap-left">Image left — text right</option><option value="wrap-right">Image right — text left</option><option value="front">In front of text (no shifting)</option><option value="behind">Behind text (no shifting)</option></select>
+    <p id="imagePlacementHint" class="image-details"></p>
     <div class="image-align-label" id="imageAlignLabel">Image alignment</div>
     <div class="tool-grid three" role="group" aria-labelledby="imageAlignLabel" id="imageAlignOptions">
 <button type="button" data-image-align-choice="left" aria-pressed="false" aria-label="Align image left"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 3h18M3 21h18"/><rect x="3" y="7" width="12" height="10" rx="1"/><path d="m4 15 4-4 3 3 2-2"/></svg><span>Left</span></button>
 <button type="button" data-image-align-choice="center" aria-pressed="false" aria-label="Align image center"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 3h18M3 21h18"/><rect x="6" y="7" width="12" height="10" rx="1"/><path d="m7 15 4-4 3 3 2-2"/></svg><span>Center</span></button>
 <button type="button" data-image-align-choice="right" aria-pressed="false" aria-label="Align image right"><svg class="alignment-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 3h18M3 21h18"/><rect x="9" y="7" width="12" height="10" rx="1"/><path d="m10 15 4-4 3 3 2-2"/></svg><span>Right</span></button>
     </div>
+    <div class="tool-grid two" id="imageBesideChoices" role="group" aria-label="Place next to selected text"><button type="button" data-image-align-choice="next-text" aria-pressed="false">Next to text — Right</button><button type="button" data-image-align-choice="next-text-left" aria-pressed="false">Next to text — Left</button></div>
     <p id="imageSizeHint" class="image-details">Aspect ratio is kept automatically. Display size does not change the file size.</p>
     <div id="imageCompression" class="image-limit-warning" hidden><div><strong id="imageCompressionMessage"></strong><span id="imageCompressionHint"></span><button type="button" id="compressImage">Reduce file size</button></div></div>
     <p id="imageSizeError" role="alert" hidden></p>
@@ -375,6 +430,6 @@
     <div class="dialog-actions highlight-actions"><button type="button" id="cancelHighlight">Cancel</button><button type="button" id="removeHighlight">No highlight</button><button class="primary" type="submit" id="applyHighlight">Apply highlight</button></div>
   </form>
 </dialog>
-<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
+<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button type="button" id="imageLayoutSelection" hidden>Layout</button><button type="button" id="bringImageFront" hidden>Bring to front</button><button type="button" id="sendImageBack" hidden>Send to back</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
 <button id="backToTop" type="button" aria-label="Back to top" title="Back to top" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg><span>Back to top</span></button>
 </body></html>

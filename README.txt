@@ -1,3 +1,146 @@
+RESIZE OBJECTS IN THE DRAWING EDITOR
+------------------------------------
+Choose Move, then tap a stroke or shape, or drag a selection box from
+empty space around multiple marks. Drag inside the selection to move it.
+Drag a corner handle to resize proportionally, or a side handle (on
+larger selections) to stretch width or height. Undo and Redo work for
+each committed resize. Handles are only shown inside the drawing editor,
+never in the inserted drawing or on the notebook paper.
+
+NEXT TO SELECTED TEXT (EXACT LEFT OR RIGHT)
+-----------------------------------------
+Highlight the words, or place the typing cursor where the artwork should
+go. Use Add image or Add drawing and choose Next to text — Left or
+Next to text — Right. Left ends just before the highlighted words; right
+starts just after them. Both use the same line, not the far edge of the
+paper. They also work in the header. Only existing blank space is used:
+no added borders, spacers, or line breaks, and no changes to text or
+tables. If there is no room on that side, choose another spot or a
+front/behind overlay. Artwork may shrink to fit. On a narrower screen,
+if there is no room, saved artwork can display behind the text. The
+paper ruling and table styles remain unchanged; opaque images may cover
+the lines beneath them. Update both devices before syncing.
+
+BESIDE TEXT WITHOUT REFLOW
+--------------------------
+Click or highlight the line in the notes, then choose Add image or Add
+drawing. Choose Beside text (left) or Beside text (right) in the position
+controls. The artwork is fitted to the unused space next to the line,
+including the blank space across nearby lines. It never inserts a
+paragraph, shifts text, changes a table, adds a border, or changes the
+paper rules. Tables and existing artwork are treated as occupied space.
+If the chosen side is full, the editor asks you to choose another side
+or an ordinary left/right/center layer. Images may be reduced to fit.
+The position and text anchor are saved; when a narrower screen has no
+room, existing beside-text art is temporarily displayed behind the text
+rather than pushing it aside. The saved position is not overwritten by
+this fallback. Header left/right placements also fit the empty margin
+around the existing title instead of changing its layout. Ordinary front
+and behind layers remain available. Opaque images can cover portions of
+the paper lines, but do not change their spacing. Update both devices
+before syncing.
+
+NON-SHIFTING IMAGE AND DRAWING INSERTION
+---------------------------------------
+New images and drawings in the notes default to In front of text.
+These are page-level overlays at the selected line and do not add a
+paragraph, change table cells or push the existing text down. Behind
+text provides the same fixed placement while keeping text in front.
+Copy/paste of images also defaults to a non-shifting layer. Existing
+flowing images retain their existing layout. New images and drawings
+and fixed-artwork resize controls allow only In front of / Behind text.
+Artwork-only edits save without changing table borders, row spacing,
+or the ruled-paper background. Artwork has no selection frame, border,
+shadow, or added padding on the paper. The item picker and separate
+action buttons indicate selection. Transparent drawings let the ruled
+paper show through; opaque parts of a photo naturally cover the lines
+under those pixels, without changing the underlying rule spacing.
+Header pictures fit in the original header height instead of expanding
+it. They default to Behind title and can be placed left, right or below
+within the available header space. Resize them or choose Front/Behind
+using the header item controls. Large images may be fitted down to keep
+the rest of the paper in place. Overlaid artwork may overlap words;
+choose a behind layer if needed. Existing header art is also fitted to
+the fixed header height. Update both devices before syncing.
+
+INSERT IMAGES AND DRAWINGS BY SELECTING THE HEADER
+-------------------------------------------------
+Highlight the title text, or click/tap inside the header, and use the
+ordinary Add image or Add drawing button in Notebook tools. The editor
+will say Add image to header or Add header drawing. Select left, right
+or below the title, then insert. Highlighting the title selects the
+destination; it does not delete or replace the title words.
+Click/tap in the lined notes before using the same buttons to insert
+there instead. Paste image, Paste drawing and Paste copied or cut item
+also route pictures to the selected header. The separate Header images
+and drawings controls are still available for managing existing items.
+Update both devices before syncing.
+
+HEADER IMAGES AND DRAWINGS
+--------------------------
+In Notebook tools > Header images and drawings, choose Add header image
+or Add header drawing. The latter opens the same drawing editor, including
+custom colors, shapes, Move, Eraser, Undo, Redo and clipboard tools.
+Select the inserted item by tapping it or using the header-item dropdown.
+Choose Left of title, Right of title or Below title and adjust Size.
+Header artwork fits inside the existing header; it does not expand the
+header or shift the title and notes. Choose Behind title or In front of
+title using the Layer control.
+Select a drawing and choose Edit drawing to reopen and save the artwork.
+Copy item and Paste into header work with the notebook clipboard; copied
+images can also be pasted from the system when browser permissions allow.
+Paste an image while the title is focused using the native paste command.
+Remove item deletes only the selected header artwork. Clear page removes
+the title, artwork, annotations and body notes after confirmation.
+Header artwork is stored separately on each page with its title, and is
+included in local saves, backups, device sync and editable PDF export.
+Update both devices before syncing. Header artwork has its own placement
+options; the existing body image layout and layering options are unchanged.
+Each header supports up to 24 items, each at most 10 MiB.
+
+IMAGE AND DRAWING LAYOUT UPDATE
+-------------------------------
+Tap or click any image or saved drawing and choose Layout, or use Notebook
+tools > Insert > Image size and layout. Select a placement:
+  Own line                       original block layout
+  In line with text              insert at the typing cursor
+  Image left — text right        wrap words on the right
+  Image right — text left        wrap words on the left (changes layout)
+  In front of text               overlay words/other images
+  Behind text                    show words above the image
+The selection action bar also has Bring to front and Send to back. These
+change the image's layer relative to text and other layered images.
+Use the Select a picture or drawing dropdown in Notebook tools to select
+a picture behind text, even if words cover it. For side-by-side placement,
+choose a smaller display width. New drawing placement is available in the
+drawing editor before inserting. Images stay anchored at the selected
+text/paragraph, not arbitrary free-floating page coordinates. Layout and
+layer choices are saved with the image, including backup, copy/paste,
+device sync and PDF export. Upgrade both devices before syncing.
+ 
+DIRECT PAGE ANNOTATIONS
+-----------------------
+On any notebook page, choose Annotate in the independent Annotation tools
+panel to the LEFT of the notepad. It is not part of the paper or the Notebook
+tools panel. On small screens it becomes a narrow, sticky left-side rail.
+Select Pen for freehand marks, Line for straight lines, or Circle for circles
+and ovals. Choose a custom ink color and pen width. Drag directly across,
+below, or around your written words or the notebook header/title with a
+mouse, finger or stylus. The same tools work in both areas; header marks
+follow the title text and are included in saved pages and PDF exports.
+Choose Move, then drag an existing annotation to reposition it within the
+header or notes. A moved mark reanchors to nearby text.
+Eraser removes ink marks, not the words. Undo, Redo and Clear ink affect
+only annotations. Choose Done to resume typing or scrolling.
+The separate Add drawing window and all of its shapes remain available.
+
+Marks save with the individual notebook page and are included in backups,
+device sync, and PDF exports. Marks over words are anchored to the nearby
+text so they can follow layout changes. A line/circle may split across lines
+if the words wrap differently on a phone; significantly edited/deleted text
+may require redrawing a mark. Margin marks use page-relative positions.
+Update both devices to this version before syncing annotated pages.
+ 
 DRAWING AND SHAPES UPDATE
 -------------------------
 Choose a shape from the Shape menu, then press and drag across the canvas
@@ -6,13 +149,16 @@ border thickness using Size. For closed shapes, enable Fill and pick a
 separate fill color, or leave Fill off for a transparent interior. The menu
 includes lines, arrows, rectangles, squares, circles, ovals, triangles,
 diamonds, pentagons, hexagons, stars and hearts. Undo or redo a shape
-the same way as a pen stroke. Shapes become part of the drawing image once
-placed; they are not separately movable objects. Copy/paste, saving, and
-opening older drawings for editing work the same as before.
+the same way as a pen stroke. Choose Move, then drag a shape or stroke to
+reposition it. To move several strokes, drag a selection box from empty
+space, then drag inside the box. Undo and Redo also cover movements.
+Drawings remain transparent PNGs: touching/overlapping pixels can move
+together, including when editing older drawings. Copy/paste and saving
+work the same as before.
 
 In Notebook tools > Drawing, tap Add drawing. Draw with the mouse, finger
 or stylus. Choose any color using the color picker and adjust brush size.
-Pen, Eraser, Undo, Redo and Clear are available. Insert drawing saves a
+Pen, Move, Eraser, Undo, Redo and Clear are available. Insert drawing saves a
 transparent PNG on the selected notebook page using existing image storage.
 Tap a drawing to select it; Edit drawing opens it again without changing the
 original until Save drawing. Drawings use the existing image size/alignment

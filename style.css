@@ -206,7 +206,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #pageIndicator { color:#344454; font-size:13px; font-weight:650; white-space:nowrap; }
 .image-icon { height:21px; flex:none; }
 #notes img { display:inline-block; max-width:100%; max-height:640px; width:auto; height:auto; vertical-align:middle; object-fit:contain; cursor:default; }
-#notes div:has(> img:only-child) { line-height:0; }
+#notes div:has(> img:not([data-image-layout]):only-child) { line-height:0; }
 #notes div > img:only-child { display:block; }
 #notes div[style*="text-align: center"] > img:only-child { margin-inline:auto; }
 #notes div[style*="text-align: right"] > img:only-child { margin-left:auto; }
@@ -221,7 +221,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 /* Image size controls and preview. */
 #resizeImage:disabled { opacity:.5; cursor:default; }
 #notes img { cursor:pointer; }
-#notes img.image-selected { outline:2px solid #3876a7; outline-offset:2px; }
+#notes img.image-selected { outline:0; }
 #imageDialog { width:min(92vw,420px); max-height:90dvh; overflow:auto; }
 .image-size-preview { min-height:95px; height:160px; display:flex; align-items:center; justify-content:center; background:#e9edf0; border:1px solid #c6cfd5; border-radius:7px; padding:8px; }
 .image-size-preview img { display:block; max-width:100%; max-height:100%; object-fit:contain; height:auto; }
@@ -400,7 +400,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
    (including bold, links, and highlighted runs) must not enlarge the line box.
    The enclosing paragraph/list/root supplies the full-height line strut.
    Keep tables and image-only wrappers on their existing layout paths. */
-#notes :is(p,div,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,[data-text-alignment]):not(table *):not(div:has(> img:only-child)) {
+#notes :is(p,div,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,[data-text-alignment]):not(table *):not(div:has(> img:not([data-image-layout]):only-child)) {
   line-height: var(--row) !important;
 }
 #notes :is(span,b,strong,i,em,s,strike,del,u,a,font):not([data-text-alignment]):not(table *) {
@@ -573,3 +573,140 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   #drawingShapeHint { flex-basis:100%; }
   .drawing-fill-controls { flex-wrap:wrap; }
 }
+
+/* Page ink is a transparent overlay, never part of the editable content. */
+#notesViewport { position:relative; }
+#pageInkLayer { position:absolute; top:0; left:0; width:0; height:0; z-index:3; overflow:hidden; pointer-events:none; user-select:none; -webkit-user-select:none; }
+#pageInkLayer.ink-active { pointer-events:all; touch-action:none; cursor:crosshair; background:transparent; }
+/* Dedicated left-side annotation panel. It occupies the existing empty
+   desktop grid column so the notebook and right toolbox keep their widths. */
+.annotation-panel { grid-column:1; grid-row:2; justify-self:end; align-self:start; position:sticky; top:16px; width:min(100%,226px); max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow-y:auto; overscroll-behavior:contain; box-sizing:border-box; border:1px solid #c8d1d7; border-radius:10px; background:#f9fbfc; padding:12px; box-shadow:0 4px 15px #24344912; }
+.annotation-panel h2 { margin:0 0 3px; font-size:15px; color:#263d50; }
+.ink-heading-short { display:none; }
+.page-ink-toolbar { display:grid; gap:7px; min-width:0; }
+.page-ink-toolbar button { min-height:38px; padding:6px 9px; min-width:0; }
+#pageInkToggle { justify-content:center; }
+#pageInkToggle[aria-pressed="true"] { background:#304a60; color:white; border-color:#304a60; }
+.page-ink-controls { display:grid; gap:8px; padding:9px 0 0; border-top:1px solid #dbe2e7; min-width:0; }
+.page-ink-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; }
+#pageInkClear { grid-column:1/-1; }
+.page-ink-tools button[aria-pressed="true"] { background:#dceaf5; border-color:#487aa2; color:#254b68; }
+.ink-color-label,.ink-size-label { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; min-width:0; }
+#pageInkColor { width:42px; min-width:42px; height:34px; padding:2px; border:1px solid #c6cfd5; border-radius:6px; cursor:pointer; }
+#pageInkWidth { flex:1; min-width:36px; max-width:100%; accent-color:#37658b; }
+#pageInkWidthValue { min-width:33px; white-space:nowrap; }
+#pageInkStatus { font-size:12px; margin:0; color:#506171; line-height:1.4; }
+
+/* Keep the independent panel beside the notebook even on smaller screens.
+   The existing Notebook tools retain their full-width area above both. */
+@media(max-width:1080px) {
+  .layout { grid-template-columns:132px minmax(0,1fr); column-gap:10px; }
+  .layout > .toolbar,.layout > .toolbox { grid-column:1/-1; }
+  .layout > .notebook-column { grid-column:2; grid-row:3; }
+  .annotation-panel { grid-column:1; grid-row:3; width:100%; top:8px; padding:9px; }
+  .ink-size-label { flex-wrap:wrap; }
+  #pageInkWidth { flex-basis:100%; }
+  .annotation-panel h2 { font-size:14px; }
+  .page-ink-tools button { padding:6px 3px; font-size:12px; }
+}
+@media(max-width:600px) {
+  .workspace { padding-left:10px; padding-right:10px; }
+  .layout { grid-template-columns:66px minmax(0,1fr); column-gap:6px; }
+  .annotation-panel { padding:5px; border-radius:8px; gap:5px; max-height:calc(100dvh - 16px); }
+  .annotation-panel h2 { text-align:center; font-size:13px; }
+  .ink-heading-full { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .ink-heading-short { display:inline; }
+  .page-ink-controls { gap:6px; padding-top:5px; }
+  .page-ink-tools { grid-template-columns:minmax(0,1fr); gap:4px; }
+  .page-ink-toolbar button { padding:4px 1px; min-height:38px; font-size:11px; line-height:1.15; }
+  .ink-color-label,.ink-size-label { flex-direction:column; align-items:center; font-size:11px; gap:3px; }
+  #pageInkColor { width:38px; min-width:38px; height:30px; }
+  #pageInkWidth { width:100%; min-width:0; flex:0 0 auto; }
+  #pageInkWidthValue { min-width:0; }
+  #pageInkStatus { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+}
+@media(pointer:coarse) { .page-ink-toolbar button { min-height:44px; } }
+@media print { .annotation-panel { display:none!important; } .layout { display:block; } }
+
+/* Title annotation overlay: independent from the title input, scrollable
+   header text, and notebook tools. Keep the title scrollbar operable. */
+#notebookHeader { position:relative; }
+#headerInkLayer { position:absolute; top:0; left:0; width:0; height:0; z-index:3; overflow:hidden; pointer-events:none; user-select:none; -webkit-user-select:none; }
+#headerInkLayer.ink-active { pointer-events:all; touch-action:none; cursor:crosshair; background:transparent; }
+#headingScroll { position:relative; z-index:4; }
+
+/* Word-style image wrapping and layers, scoped to the notepad. The isolated
+   stacking context keeps behind-text images above the ruled paper itself,
+   and the annotation SVG above both image layers. */
+#notes { position:relative; isolation:isolate; display:flow-root; }
+#notes :is(div,p,li,td,th):has(> img:is([data-image-layout="front"],[data-image-layout="behind"])) { position:relative; }
+#notes img[data-image-layout="inline"] { display:inline-block; vertical-align:middle; }
+#notes img[data-image-layout="wrap-left"],#notes img[data-image-layout="wrap-right"] { max-width:calc(100% - 12px); }
+#notes img:is([data-image-layout="front"],[data-image-layout="behind"]) { pointer-events:auto; }
+.image-placement-label { margin-top:12px; }
+#pageImageSelect { max-width:100%; min-width:0; }
+.drawing-placement-label { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; margin-top:9px; }
+.drawing-placement-label select { flex:1; width:auto; min-width:0; }
+@media(max-width:420px) { .drawing-placement-label { flex-wrap:wrap; } .drawing-placement-label select { flex-basis:100%; } }
+
+/* Move controls stay outside the notebook paper; selection outline is not exported. */
+.drawing-surface { position:relative; }
+#drawingMoveOutline { position:absolute; pointer-events:none; box-sizing:border-box; border:2px dashed #3976b0; background:rgba(57,118,176,.035); }
+#drawingMoveOutline[hidden] { display:none; }
+/* Handles are editor-only DOM overlays; they are never painted into the PNG. */
+.drawing-resize-handle { display:none; position:absolute; width:28px; height:28px; transform:translate(-50%,-50%); pointer-events:auto; touch-action:none; }
+.drawing-resize-handle::after { content:""; position:absolute; left:50%; top:50%; width:12px; height:12px; transform:translate(-50%,-50%); background:white; border:2px solid #3976b0; border-radius:2px; box-sizing:border-box; }
+#drawingMoveOutline.has-resize-handles .drawing-resize-handle:is([data-resize-handle="nw"],[data-resize-handle="ne"],[data-resize-handle="sw"],[data-resize-handle="se"]), #drawingMoveOutline.has-side-handles .drawing-resize-handle { display:block; }
+.drawing-resize-handle[data-resize-handle="nw"] { left:0; top:0; cursor:nwse-resize; }
+.drawing-resize-handle[data-resize-handle="ne"] { left:100%; top:0; cursor:nesw-resize; }
+.drawing-resize-handle[data-resize-handle="sw"] { left:0; top:100%; cursor:nesw-resize; }
+.drawing-resize-handle[data-resize-handle="se"] { left:100%; top:100%; cursor:nwse-resize; }
+.drawing-resize-handle[data-resize-handle="n"] { left:50%; top:0; cursor:ns-resize; }
+.drawing-resize-handle[data-resize-handle="s"] { left:50%; top:100%; cursor:ns-resize; }
+.drawing-resize-handle[data-resize-handle="e"] { left:100%; top:50%; cursor:ew-resize; }
+.drawing-resize-handle[data-resize-handle="w"] { left:0; top:50%; cursor:ew-resize; }
+@media(pointer:coarse) { .drawing-resize-handle::after { width:15px; height:15px; } }
+
+#drawingCanvas.drawing-moving, .ink-active.ink-move { cursor:grab; }
+#drawingCanvas.drawing-moving:active, .ink-active.ink-move:active { cursor:grabbing; }
+#pageInkLayer.ink-active.ink-move, #headerInkLayer.ink-active.ink-move { cursor:grab; }
+#pageInkLayer.ink-active.ink-move:active, #headerInkLayer.ink-active.ink-move:active { cursor:grabbing; }
+
+/* Fixed header artwork: never resize the title row or notebook paper. */
+.header-main-row { display:contents; }
+.header-media-side,.header-media-below { position:absolute; display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0; pointer-events:none; overflow:hidden; }
+.header-media-side { top:4px; bottom:4px; justify-content:center; max-width:40%; }
+#headerMediaLeft { left:4px; }
+#headerMediaRight { right:4px; }
+.header-media-below { bottom:3px; left:0; width:100%; height:36%; justify-content:flex-end; }
+.header-media-side img,.header-media-below img { display:block; flex:0 1 auto; min-height:0; height:auto; max-height:100%; max-width:100%; object-fit:contain; cursor:pointer; pointer-events:auto; position:relative; z-index:2; }
+.header-media-side img:focus-visible,.header-media-below img:focus-visible,.header-media-selected { outline:0; }
+#headerMediaActions { display:grid; gap:6px; min-width:0; }
+#headerMediaSize { width:100%; min-width:0; }
+/* On-paper art never owns a line box, a border, extra padding, or a
+   selection frame. Selected-item controls indicate selection off paper. */
+#notes > img[data-image-top] {
+  position:absolute !important; display:block !important; float:none !important;
+  box-sizing:border-box; object-fit:contain;
+  max-width:min(100%,var(--notebook-content-width,100%));
+  margin:0 !important; padding:0 !important;
+  border:0 !important; outline:0 !important; box-shadow:none !important;
+  background:transparent !important; user-select:none; -webkit-user-select:none;
+}
+#notes img, #notes img.image-selected, #notes img:focus-visible,
+.header-media-side img,.header-media-below img {
+  border:0 !important; outline:0 !important; box-shadow:none !important;
+  background:transparent !important;
+}
+
+/* Keep title text on top of behind-title artwork; the selection dropdown
+   remains available even when an image is covered by the title field. */
+.paper-header.has-header-media #headingViewport { position:relative; z-index:1; }
+.header-media-side img[data-header-media-layer="behind"],.header-media-below img[data-header-media-layer="behind"] { z-index:0; }
+
+/* Beside-text choices are separate from wrapping/layer controls. */
+#imageBesideChoices { margin-top:6px; }
+
+/* Exact cursor-position artwork is an independent borderless overlay. */
+.header-media-next {position:absolute; inset:0; pointer-events:none; overflow:hidden;}
+.header-media-next img {position:absolute; top:50%; transform:translateY(-50%); height:auto; max-height:calc(100% - 8px); max-width:100%; object-fit:contain; pointer-events:auto; cursor:pointer; border:0 !important; outline:0 !important; box-shadow:none !important; background:transparent !important;}
