@@ -880,3 +880,32 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   .artwork-close-handle:hover{background:transparent;}
 }
 @media print{.artwork-rotate-handle,.artwork-close-handle,.artwork-angle-label{display:none!important;}}
+
+/* Checkerboard is an editor-only CSS preview, never painted into the PNG. */
+#drawingCanvas {
+  background-color:#fff;
+  background-image:conic-gradient(#dfe2e6 25%,#fff 0 50%,#dfe2e6 0 75%,#fff 0);
+  background-size:20px 20px;
+}
+
+/* Annotation selection controls use the same design as placed artwork. */
+.ink-selection-surface {z-index:102;}
+.ink-selection-surface[hidden]{display:none!important;}
+.ink-selection-outline {pointer-events:none;background:rgba(91,155,225,.12);outline:3px solid #6275e8;}
+@media print{.ink-selection-surface{display:none!important;}}
+
+/* One drawing object at a time, with the same handles as notebook artwork. */
+#drawingMoveOutline { border:2px solid #6275e8; background:rgba(91,155,225,.12); z-index:2; }
+#drawingSelectionControls { position:absolute; inset:0; pointer-events:none; z-index:3; }
+#drawingSelectionControls[hidden] { display:none!important; }
+#drawingSelectionControls button { margin:0; }
+
+/* Keep the additional annotation tools readable in the narrow sidebar. */
+@media (min-width:601px) and (max-width:1080px) {
+  .page-ink-tools button[data-ink-tool="highlight"],.page-ink-tools button[data-ink-tool="rectangle"] { font-size:11px; padding-inline:1px; }
+}
+
+/* One transparent ink overlay spans the complete paper, above all content
+   including header pictures and floating artwork. It never affects layout. */
+#pageInkLayer { z-index:100; }
+#pageInkLayer.ink-active { pointer-events:all; touch-action:none; }

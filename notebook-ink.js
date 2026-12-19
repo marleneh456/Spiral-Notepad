@@ -8,8 +8,8 @@
     if(!Array.isArray(value))return [];
     const out=[];
     for(const s of value.slice(0,MAX_MARKS)){
-      if(!s||!['pen','line','circle'].includes(s.kind)||!/^#[0-9a-f]{6}$/i.test(s.color)||!finite(s.width,1,30)||!Array.isArray(s.points)||!s.points.length||s.points.length>MAX_POINTS)continue;
-      const region=s.region==='header'?'header':'notes';
+      if(!s||!['pen','line','circle','highlight','arrow','rectangle'].includes(s.kind)||!/^#[0-9a-f]{6}$/i.test(s.color)||!finite(s.width,1,30)||!Array.isArray(s.points)||!s.points.length||s.points.length>MAX_POINTS)continue;
+      const region=['header','paper'].includes(s.region)?s.region:'notes';
       const a=s.anchor;
       let anchor=null;
       if(a){
@@ -17,7 +17,9 @@
         anchor={start:a.start,quote:a.quote,before:typeof a.before==='string'?a.before.slice(-32):'',after:typeof a.after==='string'?a.after.slice(0,32):'',lines:Number.isInteger(a.lines)&&a.lines>0?a.lines:1};
       }
       if(!s.points.every(p=>Array.isArray(p)&&p.length===2&&finite(p[0],anchor?-512:-.1,anchor?512:1.1)&&finite(p[1],anchor?-512:0,anchor?512:region==='header'?1.1:1000000)))continue;
-      out.push({kind:s.kind,color:s.color,width:s.width,...(region==='header'?{region}:{}),anchor,points:s.points.map(p=>[p[0],p[1]]),fallback:['line','circle'].includes(s.fallback)?s.fallback:null});
+      const angle=Number.isFinite(s.angle)?((Math.round(s.angle)%360)+360)%360:0;
+      const breaks=Array.isArray(s.breaks)?[...new Set(s.breaks.filter((b)=>Number.isInteger(b)&&b>0&&b<s.points.length))].sort((a,b)=>a-b):[];
+      out.push({kind:s.kind,color:s.color,width:s.width,...(angle?{angle}:{}),...(breaks.length?{breaks}:{}),...(region!=='notes'?{region}:{}),anchor,points:s.points.map(p=>[p[0],p[1]]),fallback:['line','circle','highlight'].includes(s.fallback)?s.fallback:null});
     }
     return out;
   }
@@ -106,7 +108,7 @@
     }
     if(!candidates.length)return null;
     let chosen=candidates;
-    if(fallback==='line'||b.bottom-b.top<12){
+    if(fallback==='line'||fallback==='highlight'||b.bottom-b.top<12){
       const y=(b.top+b.bottom)/2;
       // Select the nearest row, preferring words just above an underline.
       const dist=r=>y<r.top?r.top-y+2:y>r.bottom?y-r.bottom:0;
@@ -143,10 +145,22 @@
     const x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,rx=Math.abs(a[0]-b[0])/2,ry=Math.abs(a[1]-b[1])/2;
     return Array.from({length:65},(_,i)=>[x+rx*Math.cos(i*Math.PI/32),y+ry*Math.sin(i*Math.PI/32)]);
   }
+  function rectangle(a,b){return [a,[b[0],a[1]],b,[a[0],b[1]],a];}
+  function arrow(a,b,width=3){
+    const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+    if(!length)return [a,b];
+    const angle=Math.atan2(dy,dx),size=Math.min(length*.42,Math.max(12,Math.min(28,width*3.5))),spread=Math.PI/6;
+    const wing=theta=>[b[0]-size*Math.cos(theta),b[1]-size*Math.sin(theta)];
+    return [a,b,wing(angle-spread),b,wing(angle+spread)];
+  }
+  function opacity(mark){return mark.kind==='highlight'?.35:1;}
   function simplify(points){
     if(points.length<=MAX_POINTS)return points;
     return Array.from({length:MAX_POINTS},(_,i)=>points[Math.round(i*(points.length-1)/(MAX_POINTS-1))]);
   }
+  function paperGeometry(width,headerHeight){return {region:'paper',width:Math.max(1,width),headerHeight:Math.max(1,headerHeight),nodes:[],value:''};}
+  function storeY(m,y){return m.region==='header'?y/m.height:m.region==='paper'?(y<=m.headerHeight?y/m.headerHeight:1+y-m.headerHeight):y;}
+  function readY(m,y){return m.region==='header'?y*m.height:m.region==='paper'?(y<=1?y*m.headerHeight:m.headerHeight+y-1):y;}
   function inkMark(m,raw,kind,color,width){
     const points=simplify(raw),b=box(points);
     let fallback=kind==='line'||kind==='circle'?kind:null;
@@ -156,9 +170,28 @@
       if(closed&&dx>8&&dy>8)fallback='circle';
       else if(dx>12&&dy<Math.max(8,dx*.13))fallback='line';
     }
+    if(kind==='highlight'&&b.right-b.left>12&&b.bottom-b.top<Math.max(10,width*.8))fallback='highlight';
     const match=chooseAnchor(m,points,width,fallback);
-    const normalized=match?points.map(([x,y])=>[round((x-match.rect.left)/match.rect.width),round((y-match.rect.top)/match.rect.height)]):points.map(([x,y])=>[round(x/m.width),round(m.region==='header'?y/m.height:y)]);
-    return {kind,color,width,...(m.region==='header'?{region:'header'}:{}),anchor:match?.anchor||null,points:normalized,fallback};
+    const normalized=match?points.map(([x,y])=>[round((x-match.rect.left)/match.rect.width),round((y-match.rect.top)/match.rect.height)]):points.map(([x,y])=>[round(x/m.width),round(storeY(m,y))]);
+    return {kind,color,width,...(m.region&&m.region!=='notes'?{region:m.region}:{}),anchor:match?.anchor||null,points:normalized,fallback};
+  }
+  function transformMark(m,paths,original,width,angle){
+    if(!paths.length||paths.some(p=>!p.length))return null;
+    // Cap all paths together while preserving endpoints and separate subpaths.
+    const total=paths.reduce((n,p)=>n+p.length,0),reduced=total<=MAX_POINTS?paths:paths.map(p=>{
+      const n=Math.min(p.length,Math.max(Math.min(2,p.length),Math.floor(MAX_POINTS*p.length/total)));
+      return Array.from({length:n},(_,i)=>p[Math.round(i*(p.length-1)/Math.max(1,n-1))]);
+    });
+    let points=reduced.flat();if(points.length>MAX_POINTS)return null;
+    const mark=inkMark(m,points,original.kind,original.color,width);
+    const breaks=[];let at=0;for(const p of reduced.slice(0,-1)){at+=p.length;breaks.push(at);}
+    if(breaks.length)mark.breaks=breaks;
+    // Transformed shapes retain their drawn geometry rather than regenerating
+    // an unrotated circle/underline when the associated words wrap.
+    const a=((Math.round(angle)%360)+360)%360;
+    if(a)mark.angle=a;
+    if(a||breaks.length)mark.fallback=null;
+    return sanitize([mark])[0]||null;
   }
   function project(root,marks){
     if(!marks?.length)return [];
@@ -173,9 +206,10 @@
         const target=reanchor(m,mark.anchor);if(!target)continue;
         const {rect,rows}=target;
         if(rows.length>1&&rows.length!==mark.anchor.lines&&mark.fallback){
-          paths=rows.map(r=>mark.fallback==='circle'?ellipse([r.left-4,r.top-3],[r.right+4,r.bottom+3]):[[r.left,r.bottom+2],[r.right,r.bottom+2]]);
+          paths=rows.map(r=>mark.fallback==='circle'?ellipse([r.left-4,r.top-3],[r.right+4,r.bottom+3]):mark.fallback==='highlight'?[[r.left,(r.top+r.bottom)/2],[r.right,(r.top+r.bottom)/2]]:[[r.left,r.bottom+2],[r.right,r.bottom+2]]);
         }else paths=[mark.points.map(([x,y])=>[rect.left+x*rect.width,rect.top+y*rect.height])];
-      }else paths=[mark.points.map(([x,y])=>[x*m.width,m.region==='header'?y*m.height:y])];
+      }else paths=[mark.points.map(([x,y])=>[x*m.width,readY(m,y)])];
+      if(mark.breaks?.length&&paths.length===1){const p=paths[0],cuts=[0,...mark.breaks,p.length];paths=cuts.slice(1).map((end,i)=>p.slice(cuts[i],end)).filter(p=>p.length);}
       out.push({mark,paths});
     }
     return out;
@@ -189,9 +223,9 @@
     return item.paths.some(path=>path.some((q,i)=>distance(p,path[Math.max(0,i-1)],q)<=radius+item.mark.width/2));
   }
   function paint(ctx,projected,offsetY=0){
-    ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.save();ctx.lineJoin='round';ctx.lineCap='round';const alpha=ctx.globalAlpha;
     for(const {mark,paths} of projected){
-      ctx.strokeStyle=ctx.fillStyle=mark.color;ctx.lineWidth=mark.width;
+      ctx.strokeStyle=ctx.fillStyle=mark.color;ctx.lineWidth=mark.width;ctx.globalAlpha=alpha*opacity(mark);
       for(const path of paths){
         if(!path.length)continue;
         ctx.beginPath();ctx.moveTo(path[0][0],path[0][1]+offsetY);
@@ -201,5 +235,5 @@
     }
     ctx.restore();
   }
-  globalThis.NotebookInk={sanitize,model,headerGeometry,liveHeader,inkMark,project,projectModel,ellipse,hit,paint,MAX_MARKS,MAX_POINTS,box};
+  globalThis.NotebookInk={sanitize,model,headerGeometry,liveHeader,inkMark,transformMark,project,projectModel,paperGeometry,ellipse,rectangle,arrow,opacity,hit,paint,MAX_MARKS,MAX_POINTS,box};
 })();

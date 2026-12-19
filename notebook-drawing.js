@@ -2,163 +2,124 @@
 // Drawings are ordinary, transparent PNG notebook images, so the existing
 // image storage, offline backups, device sync, and PDF export all support them.
 (() => {
-  const dialog=$('drawingDialog'), canvas=$('drawingCanvas'), ctx=canvas.getContext('2d');
+  const dialog=$('drawingDialog'), canvas=$('drawingCanvas');
+  let ctx=canvas.getContext('2d');
   const color=$('drawingColor'), width=$('drawingWidth'), message=$('drawingStatus');
   const shapeSelect=$('drawingShape'), fill=$('drawingFill'), fillColor=$('drawingFillColor');
   const linearShapes=new Set(['line','arrow','double-arrow']);
   let target=null, tool='pen', pointer=null, lastPoint=null, gesture=null, history=[], index=-1, generation=0, busy=false;
   const MAX_HISTORY=16;
-  const outline=$('drawingMoveOutline');
-  let selection=null;
-  function showOutline(rect,handles=false){
-    outline.hidden=!rect;outline.classList.toggle('has-resize-handles',handles);if(!rect)return;
-    const r=canvas.getBoundingClientRect(), parent=canvas.parentElement.getBoundingClientRect();
-    const sx=r.width/canvas.width,sy=r.height/canvas.height;
-    const w=handles?Math.min(r.width,Math.max(30,rect.w*sx)):rect.w*sx,h=handles?Math.min(r.height,Math.max(30,rect.h*sy)):rect.h*sy;
-    const x=Math.max(0,Math.min(r.width-w,rect.x*sx+(rect.w*sx-w)/2)),y=Math.max(0,Math.min(r.height-h,rect.y*sy+(rect.h*sy-h)/2));
-    outline.classList.toggle('has-side-handles',handles&&w>=64&&h>=64);
-    Object.assign(outline.style,{left:(r.left-parent.left-canvas.parentElement.clientLeft+x)+'px',top:(r.top-parent.top-canvas.parentElement.clientTop+y)+'px',width:w+'px',height:h+'px'});
+  const outline=$('drawingMoveOutline'), handles=$('drawingSelectionControls'), resizeGrip=$('drawingResizeHandle'), rotateGrip=$('drawingRotateHandle'), closeGrip=$('drawingCloseObject'), angleLabel=$('drawingAngleLabel');
+  let selection=null,objects=[];
+  function bitmap(w=canvas.width,h=canvas.height){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
+  function withContext(c,fn){const old=ctx;ctx=c.getContext('2d');try{return fn();}finally{ctx=old;}}
+  const radians=a=>a*Math.PI/180, normalize=a=>((Math.round(a)%360)+360)%360;
+  const rotate=(x,y,a)=>({x:x*Math.cos(a)-y*Math.sin(a),y:x*Math.sin(a)+y*Math.cos(a)});
+  function center(r){return {x:r.x+r.w/2,y:r.y+r.h/2};}
+  function localPoint(p,o){const r=o.rect,c=center(r),q=rotate(p.x-c.x,p.y-c.y,-radians(o.angle||0));return {x:q.x+r.w/2,y:q.y+r.h/2};}
+  function paintObject(c,o){const r=o.rect,m=center(r);c.save();c.translate(m.x,m.y);c.rotate(radians(o.angle||0));c.drawImage(o.layer,-r.w/2,-r.h/2,r.w,r.h);c.restore();}
+  function footprint(r,a){const v=radians(a),c=Math.abs(Math.cos(v)),s=Math.abs(Math.sin(v));return {w:r.w*c+r.h*s,h:r.w*s+r.h*c};}
+  function fitRect(r,a){
+    const m=center(r),b=footprint(r,a),f=Math.min(1,canvas.width/b.w,canvas.height/b.h);
+    const w=Math.max(1,Math.floor(r.w*f+1e-7)),h=Math.max(1,Math.floor(r.h*f+1e-7)),q=footprint({w,h},a);
+    return {x:Math.round(Math.max(q.w/2,Math.min(canvas.width-q.w/2,m.x))-w/2),y:Math.round(Math.max(q.h/2,Math.min(canvas.height-q.h/2,m.y))-h/2),w,h};
+  }
+  function render(list=objects,extra=null){
+    ctx.clearRect(0,0,canvas.width,canvas.height);ctx.globalCompositeOperation='source-over';
+    for(const o of list)paintObject(ctx,o);
+    if(extra)ctx.drawImage(extra,0,0);
+  }
+  function cropBitmap(layer,x=0,y=0){
+    const w=layer.width,h=layer.height,c=layer.getContext('2d'),data=c.getImageData(0,0,w,h).data;
+    let left=w,top=h,right=-1,bottom=-1;
+    for(let i=0;i<w*h;i++)if(data[i*4+3]){const xx=i%w,yy=Math.floor(i/w);left=Math.min(left,xx);top=Math.min(top,yy);right=Math.max(right,xx);bottom=Math.max(bottom,yy);}
+    if(right<0)return null;
+    const rect={x:x+left,y:y+top,w:right-left+1,h:bottom-top+1},out=bitmap(rect.w,rect.h);
+    out.getContext('2d').drawImage(layer,left,top,rect.w,rect.h,0,0,rect.w,rect.h);return {rect,layer:out};
+  }
+  function fullObject(o){const c=bitmap();paintObject(c.getContext('2d'),o);return c;}
+  // Every pen stroke and preset shape is one independent object, even if
+  // its pixels touch or overlap another object. Hit-test visible ink first.
+  function hitObject(p){
+    let hollow=-1,near=-1;
+    for(let i=objects.length-1;i>=0;i--){
+      const o=objects[i],r=o.rect;
+      const q=localPoint(p,o);if(q.x<0||q.y<0||q.x>r.w||q.y>r.h)continue;
+      const w=o.layer.width,h=o.layer.height,x=Math.max(0,Math.min(w-1,Math.floor(q.x*w/r.w))),y=Math.max(0,Math.min(h-1,Math.floor(q.y*h/r.h)));
+      const d=o.layer.getContext('2d').getImageData(0,0,w,h).data,opaque=(xx,yy)=>xx>=0&&yy>=0&&xx<w&&yy<h&&d[(yy*w+xx)*4+3]>16;
+      if(opaque(x,y))return i;
+      if(hollow<0&&[[1,0],[-1,0],[0,1],[0,-1]].every(([dx,dy])=>{let xx=x,yy=y;while(xx>=0&&xx<w&&yy>=0&&yy<h){if(opaque(xx,yy))return true;xx+=dx;yy+=dy;}return false;}))hollow=i;
+      if(near<0){const tol=Math.max(2,Math.min(12,Math.ceil(6*w/r.w)));for(let yy=Math.max(0,y-tol);yy<=Math.min(h-1,y+tol)&&near<0;yy++)for(let xx=Math.max(0,x-tol);xx<=Math.min(w-1,x+tol);xx++)if(opaque(xx,yy)){near=i;break;}}
+    }
+    return near>=0?near:hollow;
+  }
+  function setSelection(i){selection=i>=0&&objects[i]?{i,...objects[i]}:null;showOutline(selection);}
+  // Legacy flattened drawings can only be reconstructed from separated
+  // connected pixels. New artwork retains independent layers in the PNG.
+  function splitLegacy(layer){
+    const w=layer.width,h=layer.height,d=layer.getContext('2d').getImageData(0,0,w,h).data,seen=new Uint8Array(w*h),q=new Int32Array(w*h),out=[];
+    for(let seed=0;seed<w*h;seed++){
+      if(seen[seed]||!d[seed*4+3])continue;
+      let head=0,tail=1,l=w,t=h,r=0,b=0;seen[seed]=1;q[0]=seed;
+      while(head<tail){const i=q[head++],x=i%w,y=Math.floor(i/w);l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);b=Math.max(b,y);
+        for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){const n=yy*w+xx;if(!seen[n]&&d[n*4+3]){seen[n]=1;q[tail++]=n;}}
+      }
+      if(out.length>=255){const whole=cropBitmap(layer);return whole?[whole]:[];}
+      const rect={x:l,y:t,w:r-l+1,h:b-t+1},c=bitmap(rect.w,rect.h),lc=c.getContext('2d'),data=lc.createImageData(rect.w,rect.h);
+      for(let k=0;k<tail;k++){const i=q[k],x=i%w-l,y=Math.floor(i/w)-t;data.data.set(d.subarray(i*4,i*4+4),(y*rect.w+x)*4);}
+      lc.putImageData(data,0,0);out.push({rect,layer:c});
+    }
+    return out;
+  }
+
+  function showOutline(o){
+    outline.hidden=handles.hidden=!o;if(!o)return;
+    const rect=o.rect,a=o.angle||0,r=canvas.getBoundingClientRect(),parent=canvas.parentElement.getBoundingClientRect();
+    const sx=r.width/canvas.width,sy=r.height/canvas.height,ox=r.left-parent.left-canvas.parentElement.clientLeft,oy=r.top-parent.top-canvas.parentElement.clientTop;
+    const c=center(rect),cx=ox+c.x*sx,cy=oy+c.y*sy,w=Math.max(20,rect.w*sx),h=Math.max(20,rect.h*sy),rad=radians(a);
+    Object.assign(outline.style,{left:cx+'px',top:cy+'px',width:w+'px',height:h+'px',transform:'translate(-50%,-50%) rotate('+a+'deg)'});
+    const at=(x,y)=>{const q=rotate(x,y,rad);return {x:cx+q.x,y:cy+q.y};};
+    const pos=(el,p,pad=16,top=pad)=>{el.style.left=Math.max(ox+pad,Math.min(ox+r.width-pad,p.x))+'px';el.style.top=Math.max(oy+top,Math.min(oy+r.height-pad,p.y))+'px';};
+    const small=w<50||h<50;
+    pos(resizeGrip,at(w/2+(small?15:0),h/2+(small?15:0)));
+    pos(closeGrip,at(w/2+(small?15:-12),-h/2+(small?-15:12)));
+    pos(rotateGrip,at(0,-h/2-(small?48:32)),16,40);
+    angleLabel.style.left=rotateGrip.style.left;angleLabel.style.top=(parseFloat(rotateGrip.style.top)-25)+'px';angleLabel.textContent=normalize(a)+'°';
   }
   function deselect(){selection=null;showOutline(null);}
   function chooseTool(next){if(pointer!==null||busy)return;deselect();tool=next;message.textContent='';refresh();}
-  function rectBetween(a,b){
-    const x=Math.floor(Math.min(a.x,b.x)),y=Math.floor(Math.min(a.y,b.y));
-    return {x,y,w:Math.ceil(Math.max(a.x,b.x))-x,h:Math.ceil(Math.max(a.y,b.y))-y};
-  }
-  function contains(rect,p){return rect&&p.x>=rect.x&&p.x<=rect.x+rect.w&&p.y>=rect.y&&p.y<=rect.y+rect.h;}
-  // Existing saved and copied drawings are PNGs. Pick connected visible pixels
-  // rather than guessing a bounding box that might also include other marks.
-  function pickComponent(image,p){
-    const w=image.width,h=image.height,d=image.data;
-    const x=Math.min(w-1,Math.floor(p.x)),y=Math.min(h-1,Math.floor(p.y));
-    const opaque=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&d[(y*w+x)*4+3]>0;
-    const tolerance=Math.min(40,Math.ceil(9*w/canvas.getBoundingClientRect().width));
-    let seed=-1,best=Infinity,hollowHits=null;
-    for(let yy=Math.max(0,y-tolerance);yy<=Math.min(h-1,y+tolerance);yy++)for(let xx=Math.max(0,x-tolerance);xx<=Math.min(w-1,x+tolerance);xx++){
-      const dist=(xx-x)**2+(yy-y)**2;
-      if(dist<=tolerance*tolerance&&dist<best&&opaque(xx,yy)){best=dist;seed=yy*w+xx;}
-    }
-    // A tap inside a hollow circle, rectangle or other closed shape is useful too.
-    if(seed<0){
-      const hits=[];
-      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-        let xx=x+dx,yy=y+dy;
-        while(xx>=0&&yy>=0&&xx<w&&yy<h&&!opaque(xx,yy)){xx+=dx;yy+=dy;}
-        if(opaque(xx,yy))hits.push({i:yy*w+xx,dist:Math.abs(xx-x)+Math.abs(yy-y)});
-      }
-      if(hits.length===4){hollowHits=hits;seed=hits.sort((a,b)=>a.dist-b.dist)[0].i;}
-    }
-    if(seed<0)return null;
-    const seen=new Uint8Array(w*h),queue=new Int32Array(w*h);
-    let head=0,tail=1,left=w,top=h,right=0,bottom=0;
-    queue[0]=seed;seen[seed]=1;
-    while(head<tail){
-      const i=queue[head++],xx=i%w,yy=Math.floor(i/w);
-      left=Math.min(left,xx);top=Math.min(top,yy);right=Math.max(right,xx);bottom=Math.max(bottom,yy);
-      for(let ny=Math.max(0,yy-1);ny<=Math.min(h-1,yy+1);ny++)for(let nx=Math.max(0,xx-1);nx<=Math.min(w-1,xx+1);nx++){
-        const next=ny*w+nx;
-        if(!seen[next]&&d[next*4+3]){seen[next]=1;queue[tail++]=next;}
-      }
-    }
-    if(hollowHits&&!hollowHits.every(hit=>seen[hit.i]))return null;
-    return {rect:{x:left,y:top,w:right-left+1,h:bottom-top+1},pixels:queue.subarray(0,tail)};
-  }
-  function extractMove(image,rect,pixels){
-    const layer=document.createElement('canvas');layer.width=rect.w;layer.height=rect.h;
-    const lc=layer.getContext('2d'),data=lc.createImageData(rect.w,rect.h);
-    const base=ctx.createImageData(image.width,image.height);base.data.set(image.data);
-    let hasInk=false;
-    function take(i){
-      const offset=i*4;if(!image.data[offset+3])return;
-      const x=i%image.width-rect.x,y=Math.floor(i/image.width)-rect.y;
-      data.data.set(image.data.subarray(offset,offset+4),(y*rect.w+x)*4);
-      base.data.fill(0,offset,offset+4);hasInk=true;
-    }
-    if(pixels)for(const i of pixels)take(i);
-    else for(let y=rect.y;y<rect.y+rect.h;y++)for(let x=rect.x;x<rect.x+rect.w;x++)take(y*image.width+x);
-    if(!hasInk)return null;
-    lc.putImageData(data,0,0);return {base,layer,rect};
-  }
-  function rotateDrawingSelection(degrees){
-    if(busy||pointer!==null||!selection||tool!=='move')return;
-    const angle=normalizeArtworkRotation(degrees);if(!angle)return;
-    const {rect,base,layer}=selection,radians=angle*Math.PI/180;
-    const c=Math.abs(Math.cos(radians)),s=Math.abs(Math.sin(radians));
-    const rawW=rect.w*c+rect.h*s,rawH=rect.w*s+rect.h*c;
-    const f=Math.min(1,canvas.width/rawW,canvas.height/rawH);
-    const w=Math.min(canvas.width,Math.max(1,Math.ceil(rawW*f-1e-8))),h=Math.min(canvas.height,Math.max(1,Math.ceil(rawH*f-1e-8)));
-    const rotated=document.createElement('canvas');rotated.width=w;rotated.height=h;
-    const rc=rotated.getContext('2d');rc.imageSmoothingEnabled=true;rc.imageSmoothingQuality='high';
-    rc.translate(w/2,h/2);rc.rotate(radians);rc.drawImage(layer,-rect.w*f/2,-rect.h*f/2,rect.w*f,rect.h*f);
-    const next={x:Math.max(0,Math.min(canvas.width-w,Math.round(rect.x+rect.w/2-w/2))),y:Math.max(0,Math.min(canvas.height-h,Math.round(rect.y+rect.h/2-h/2))),w,h};
-    ctx.putImageData(base,0,0);ctx.drawImage(rotated,next.x,next.y);
-    selection={rect:next,base,layer:rotated};showOutline(next,true);checkpoint();message.textContent='Object rotated. Undo is available.';
-  }
   function startMove(p,handle=null){
-    if(selection&&(handle||contains(selection.rect,p))){
-      showOutline(selection.rect,true);
-      return {kind:handle?'resize':'drag',...selection,handle,start:p,next:selection.rect,previous:selection};
-    }
-    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
-    const picked=pickComponent(image,p);
-    deselect();
-    if(picked){
-      const object=extractMove(image,picked.rect,picked.pixels);
-      if(object){showOutline(object.rect,true);return {kind:'drag',...object,start:p,next:object.rect};}
-    }
-    return {kind:'box',start:p};
-  }
-  // Keep the opposite edge/corner anchored. Corners scale proportionally;
-  // the side handles adjust just the width or height. All sizes stay in bounds.
-  function resizedRect(rect,handle,dx,dy){
-    const west=handle.includes('w'),east=handle.includes('e'),north=handle.includes('n'),south=handle.includes('s');
-    const ax=west?rect.x+rect.w:rect.x,ay=north?rect.y+rect.h:rect.y;
-    const maxW=west?ax:canvas.width-ax,maxH=north?ay:canvas.height-ay;
-    let w=rect.w,h=rect.h;
-    if((west||east)&&(north||south)){
-      const dw=west?-dx:dx,dh=north?-dy:dy;
-      const scale=1+(dw*w+dh*h)/(w*w+h*h);
-      const low=Math.min(1,4/Math.min(w,h)),high=Math.min(maxW/w,maxH/h);
-      const f=Math.max(low,Math.min(high,scale));w=Math.max(1,Math.min(maxW,Math.round(w*f)));h=Math.max(1,Math.min(maxH,Math.round(h*f)));
-    }else{
-      if(west||east)w=Math.max(Math.min(4,rect.w),Math.min(maxW,Math.round(w+(west?-dx:dx))));
-      if(north||south)h=Math.max(Math.min(4,rect.h),Math.min(maxH,Math.round(h+(north?-dy:dy))));
-    }
-    return {x:west?ax-w:ax,y:north?ay-h:ay,w,h};
+    const hit=handle?selection?.i:hitObject(p),q=selection?localPoint(p,selection):null,r=selection?.rect;
+    const i=hit>=0?hit:selection&&q&&q.x>=0&&q.y>=0&&q.x<=r.w&&q.y<=r.h?selection.i:-1;
+    if(i<0){deselect();message.textContent='Tap a drawing object to select it.';return {kind:'empty'};}
+    setSelection(i);const c=center(selection.rect);
+    return {kind:handle||'drag',...selection,start:p,startAngle:Math.atan2(p.y-c.y,p.x-c.x),next:selection};
   }
   function previewMove(p){
-    if(gesture.kind==='box'){gesture.rect=rectBetween(gesture.start,p);showOutline(gesture.rect);return;}
-    const {rect,start,base,layer}=gesture;
-    const dx=p.x-start.x,dy=p.y-start.y;
-    const next=gesture.kind==='resize'?resizedRect(rect,gesture.handle,dx,dy):{...rect,x:Math.max(0,Math.min(canvas.width-rect.w,rect.x+Math.round(dx))),y:Math.max(0,Math.min(canvas.height-rect.h,rect.y+Math.round(dy)))};
-    gesture.next=next;
-    ctx.putImageData(base,0,0);
-    ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-    ctx.drawImage(layer,next.x,next.y,next.w,next.h);ctx.restore();
-    showOutline(next,true);
+    if(gesture.kind==='empty')return;
+    const {rect,start,i,layer}=gesture,a=gesture.angle||0,dx=p.x-start.x,dy=p.y-start.y;
+    let angle=a,next=rect;
+    if(gesture.kind==='rotate'){
+      const c=center(rect);angle=normalize(a+(Math.atan2(p.y-c.y,p.x-c.x)-gesture.startAngle)*180/Math.PI);
+      next=fitRect(rect,angle);
+    }else if(gesture.kind==='resize'){
+      const v=rotate(dx,dy,-radians(a)),f=Math.max(Math.min(1,4/Math.min(rect.w,rect.h)),Math.min(12,1+(v.x*rect.w+v.y*rect.h)/(rect.w*rect.w+rect.h*rect.h)));
+      const w=Math.max(1,Math.round(rect.w*f)),h=Math.max(1,Math.round(rect.h*f)),c=center(rect),shift=rotate((w-rect.w)/2,(h-rect.h)/2,radians(a));
+      next=fitRect({x:c.x+shift.x-w/2,y:c.y+shift.y-h/2,w,h},a);
+    }else next=fitRect({...rect,x:rect.x+Math.round(dx),y:rect.y+Math.round(dy)},a);
+    gesture.next={rect:next,layer,angle};
+    render(objects.map((o,j)=>j===i?gesture.next:o));showOutline(gesture.next);
   }
   function finishMove(e){
     const g=gesture;
-    if(e.type!=='pointerup'){
-      ctx.putImageData(history[index],0,0);selection=g.previous||null;showOutline(selection?.rect,!!selection);return false;
-    }
-    previewMove(point(e));
-    if(g.kind==='box'){
-      if(g.rect.w>3&&g.rect.h>3)selection=extractMove(ctx.getImageData(0,0,canvas.width,canvas.height),g.rect);
-      else selection=null;
-      showOutline(selection?.rect,!!selection);
-      message.textContent=selection?'Drag inside to move, or drag a handle to resize.':'No drawing selected.';
-      return false;
-    }
-    const next=g.next,changed=['x','y','w','h'].some(key=>next[key]!==g.rect[key]);
-    // Retain the isolated original layer through repeated moves and resizes.
-    // This preserves other marks and avoids resampling the resized pixels again.
-    selection={rect:next,base:g.base,layer:g.layer};showOutline(next,true);
-    if(changed){message.textContent=g.kind==='resize'?'Object resized. Undo is available.':'Object moved. Drag a handle to resize.';return true;}
-    ctx.putImageData(history[index],0,0);
-    message.textContent='Drag inside to move, or drag a handle to resize.';return false;
+    if(g.kind==='empty')return false;
+    if(e.type!=='pointerup'){render();setSelection(g.i);return false;}
+    previewMove(rawPoint(e));
+    const next=g.next,changed=(next.angle||0)!==(g.angle||0)||['x','y','w','h'].some(key=>next.rect[key]!==g.rect[key]);
+    if(changed)objects=objects.map((o,i)=>i===g.i?next:o);
+    render();setSelection(g.i);message.textContent=changed?'Object updated. Undo is available.':'Drag to move, resize or rotate. Tap the red X to delete.';return changed;
   }
-  if(window.ResizeObserver)new ResizeObserver(()=>{if(selection&&pointer===null)showOutline(selection.rect,true);}).observe(canvas);
+  if(window.ResizeObserver)new ResizeObserver(()=>{if(selection&&pointer===null)showOutline(selection);}).observe(canvas);
 
   function setBusy(value){
     busy=value;
@@ -172,27 +133,26 @@
     $('drawingEraser').setAttribute('aria-pressed',String(tool==='eraser'));
     $('drawingMove').setAttribute('aria-pressed',String(tool==='move'));
     $('drawingBucket').setAttribute('aria-pressed',String(tool==='bucket'));
-    $('drawingRotationControls').hidden=tool!=='move';
-    for(const id of ['drawingRotateLeft','drawingRotateRight','drawingRotateApply','drawingRotateAngle'])$(id).disabled=busy||pointer!==null||!selection;
     canvas.classList.toggle('drawing-moving',tool==='move');
     const shape=tool!=='pen'&&tool!=='eraser'&&tool!=='move'&&tool!=='bucket';
     shapeSelect.value=shape?tool:'';
     $('drawingFillControls').hidden=!shape||linearShapes.has(tool);
     $('drawingFillColorLabel').hidden=!fill.checked;
-    $('drawingShapeHint').textContent=tool==='move'?'Tap a shape or drag a box to select. Drag inside to move; drag a corner to scale or use the rotation buttons.':shape?'Drag on the canvas to size and place the shape.':tool==='bucket'?'Choose a color, then tap inside a closed drawing to fill it.':'Choose a shape, then drag to resize it.';
+    $('drawingShapeHint').textContent=tool==='move'?'Tap one object. Drag to move, use the gold square to resize, gold circle to rotate, or red X to delete.':shape?'Drag on the canvas to size and place the shape.':tool==='bucket'?'Choose a color, then tap inside a closed drawing to fill it.':'Choose a shape, then drag to resize it.';
     for(const control of [shapeSelect,fill,fillColor,$('drawingPen'),$('drawingEraser'),$('drawingMove'),$('drawingBucket')])control.disabled=busy;
     $('drawingWidthValue').textContent=width.value+' px';
   }
   function checkpoint(){
     history=history.slice(0,index+1);
-    history.push(ctx.getImageData(0,0,canvas.width,canvas.height));
+    history.push(objects.slice());
     if(history.length>MAX_HISTORY)history.shift();
     index=history.length-1;refresh();
   }
   function step(delta){
     if(busy||pointer!==null||!history[index+delta])return;
-    deselect();index+=delta;ctx.putImageData(history[index],0,0);refresh();
+    deselect();index+=delta;objects=history[index].slice();render();refresh();
   }
+  function rawPoint(event){const r=canvas.getBoundingClientRect();return {x:(event.clientX-r.left)*canvas.width/r.width,y:(event.clientY-r.top)*canvas.height/r.height};}
   function point(event){
     const rect=canvas.getBoundingClientRect();
     return {x:Math.max(0,Math.min(canvas.width,(event.clientX-rect.left)*canvas.width/rect.width)),
@@ -275,8 +235,8 @@
   // The previous committed bitmap is the preview background. Each drag
   // replaces its own preview rather than accumulating overlapping outlines.
   function previewShape(end){
-    ctx.putImageData(history[index],0,0);
-    ctx.save();ctx.globalCompositeOperation='source-over';
+    const layer=gesture.layer;layer.getContext('2d').clearRect(0,0,layer.width,layer.height);
+    const visible=withContext(layer,()=>{ctx.save();ctx.globalCompositeOperation='source-over';
     ctx.lineWidth=gesture.width;ctx.lineJoin='round';ctx.lineCap='round';
     ctx.strokeStyle=gesture.color;ctx.fillStyle=gesture.fillColor;
     ctx.beginPath();
@@ -285,7 +245,7 @@
       if(gesture.fill&&!linearShapes.has(gesture.tool))ctx.fill();
       ctx.stroke();
     }
-    ctx.restore();return visible;
+    ctx.restore();return visible;});render(objects,layer);return visible;
   }
   // Four-connected paint bucket. Match the original seed color (not a
   // progressively changing neighbor), treating almost transparent pixels
@@ -337,38 +297,56 @@
     return 'filled';
   }
   function fillAt(p,hex){
-    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const i=hitObject(p);
+    if(i>=0){
+      const o=objects[i],r=o.rect,q=localPoint(p,o),c=bitmap(r.w+2,r.h+2),lc=c.getContext('2d');lc.drawImage(o.layer,1,1,r.w,r.h);const im=lc.getImageData(0,0,c.width,c.height);
+      const result=floodFill(im,q.x+1,q.y+1,hex,()=>false);
+      if(result==='filled'){lc.putImageData(im,0,0);const layer=bitmap(r.w,r.h);layer.getContext('2d').drawImage(c,1,1,r.w,r.h,0,0,r.w,r.h);objects=objects.map((old,j)=>j===i?{...o,layer}:old);render();message.textContent='Object filled. Undo is available.';return true;}
+      if(result==='unchanged'){message.textContent='This area already has the selected color.';return false;}
+    }
+    // A boundary made from multiple independent strokes can still be filled.
+    // Add just the changed pixels, leaving the original stroke objects intact.
+    const before=ctx.getImageData(0,0,canvas.width,canvas.height),image=ctx.getImageData(0,0,canvas.width,canvas.height);
     const result=floodFill(image,p.x,p.y,hex,()=>confirm('This area reaches the edge of the canvas. Fill it anyway?'));
-    if(result==='filled'){ctx.putImageData(image,0,0);message.textContent='Area filled. Undo is available.';return true;}
-    message.textContent=result==='cancelled'?'Fill cancelled. Close any gaps in the outline and try again.':'This area already has the selected color.';
-    return false;
+    if(result==='filled'){
+      for(let k=0;k<image.data.length;k+=4)if([0,1,2,3].every(j=>image.data[k+j]===before.data[k+j]))image.data.fill(0,k,k+4);
+      const c=bitmap();c.getContext('2d').putImageData(image,0,0);const o=cropBitmap(c);
+      if(o){objects=[...objects,o];render();message.textContent='Area filled. Undo is available.';return true;}
+    }
+    message.textContent=result==='cancelled'?'Fill cancelled. Close any gaps in the outline and try again.':'This area already has the selected color.';return false;
+  }
+  function paintStroke(a,b){
+    withContext(gesture.layer,()=>stroke(a,b,{...gesture,tool:'pen'}));
+    render(objects,gesture.tool==='eraser'?null:gesture.layer);
+    if(gesture.tool==='eraser'){ctx.globalCompositeOperation='destination-out';ctx.drawImage(gesture.layer,0,0);ctx.globalCompositeOperation='source-over';}
+  }
+  function commitErase(mask){
+    objects=objects.map(o=>{const r=o.rect,c=bitmap(r.w,r.h),lc=c.getContext('2d');lc.drawImage(o.layer,0,0,r.w,r.h);lc.globalCompositeOperation='destination-out';lc.save();lc.translate(r.w/2,r.h/2);lc.rotate(-radians(o.angle||0));lc.drawImage(mask,-r.x-r.w/2,-r.y-r.h/2);lc.restore();lc.globalCompositeOperation='source-over';const cropped=cropBitmap(c,r.x,r.y);if(!cropped)return null;return o.angle?{...o,layer:c}:cropped;}).filter(Boolean);render();
   }
   function beginPointer(e,handle=null){
     if(busy||pointer!==null||e.button!==0||handle&&(tool!=='move'||!selection))return;
     e.preventDefault();canvas.focus({preventScroll:true});
-    pointer=e.pointerId;lastPoint=point(e);
+    pointer=e.pointerId;lastPoint=tool==='move'?rawPoint(e):point(e);
     if(tool==='move'){
       gesture={tool,...startMove(lastPoint,handle)};canvas.setPointerCapture(pointer);return;
     }
     deselect();
     if(tool==='bucket'){gesture={tool,start:lastPoint,clientX:e.clientX,clientY:e.clientY,color:color.value};canvas.setPointerCapture(pointer);return;}
-    gesture={tool,color:color.value,width:Number(width.value),fill:fill.checked,fillColor:fillColor.value,start:lastPoint,shape:tool!=='pen'&&tool!=='eraser'};
+    gesture={tool,color:color.value,width:Number(width.value),fill:fill.checked,fillColor:fillColor.value,start:lastPoint,layer:bitmap(),shape:tool!=='pen'&&tool!=='eraser'};
     canvas.setPointerCapture(pointer);
-    if(!gesture.shape)stroke(lastPoint,lastPoint,gesture);
+    if(!gesture.shape)paintStroke(lastPoint,lastPoint);
   }
   canvas.addEventListener('pointerdown',e=>beginPointer(e));
-  outline.addEventListener('pointerdown',e=>{
-    const handle=e.target.dataset?.resizeHandle;
-    if(handle){e.stopPropagation();beginPointer(e,handle);}
-  });
+  for(const [grip,kind] of [[resizeGrip,'resize'],[rotateGrip,'rotate']])grip.addEventListener('pointerdown',e=>{e.stopPropagation();beginPointer(e,kind);});
+  closeGrip.addEventListener('click',e=>{e.stopPropagation();if(busy||pointer!==null||!selection||tool!=='move')return;const i=selection.i;deselect();objects=objects.filter((_,j)=>j!==i);render();checkpoint();message.textContent='Object deleted. Undo is available.';});
   canvas.addEventListener('pointermove',e=>{
     if(pointer!==e.pointerId||!gesture)return;
     e.preventDefault();
-    if(gesture.tool==='move'){previewMove(point(e));return;}
+    if(gesture.tool==='move'){previewMove(rawPoint(e));return;}
     if(gesture.tool==='bucket')return;
     if(gesture.shape){previewShape(point(e));return;}
     const events=e.getCoalescedEvents?.()||[];
-    for(const sample of events.length?events:[e]){const next=point(sample);stroke(lastPoint,next,gesture);lastPoint=next;}
+    for(const sample of events.length?events:[e]){const next=point(sample);paintStroke(lastPoint,next);lastPoint=next;}
   });
   function endStroke(e){
     if(pointer!==e.pointerId||!gesture)return;
@@ -377,8 +355,9 @@
     else if(gesture.tool==='bucket')commit=e.type==='pointerup'&&Math.hypot(e.clientX-gesture.clientX,e.clientY-gesture.clientY)<=12&&fillAt(gesture.start,gesture.color);
     else if(gesture.shape){
       if(e.type==='pointerup')commit=previewShape(point(e));
-      else {ctx.putImageData(history[index],0,0);commit=false;}
-    }else if(e.type==='pointerup')stroke(lastPoint,point(e),gesture);
+      else {render();commit=false;}
+    }else if(e.type==='pointerup')paintStroke(lastPoint,point(e));else {render();commit=false;}
+    if(commit&&gesture.layer&&gesture.tool!=='move'){if(gesture.tool==='eraser')commitErase(gesture.layer);else{const o=cropBitmap(gesture.layer);if(o){objects=[...objects,o];render();}else commit=false;}}
     pointer=null;lastPoint=null;gesture=null;
     if(commit)checkpoint();else refresh();
   }
@@ -391,12 +370,37 @@
   function loadImage(src){
     return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src;});
   }
+  const layerChunk='spLY';
+  function crc32(bytes){let crc=-1;for(const b of bytes){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return (crc^-1)>>>0;}
+  function pngBytes(src){if(!/^data:image\/png;base64,/i.test(src))return null;const raw=atob(src.slice(src.indexOf(',')+1));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
+  function encodeBytes(bytes){let raw='';for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));return 'data:image/png;base64,'+btoa(raw);}
+  function encodedDrawing(){
+    try{
+      const png=pngBytes(canvas.toDataURL('image/png')),payload=new TextEncoder().encode(JSON.stringify({v:1,w:canvas.width,h:canvas.height,objects:objects.map(o=>({r:o.rect,a:o.angle||0,p:o.layer.toDataURL('image/png')}))}));
+      if(objects.length>1000||objects.reduce((n,o)=>n+o.layer.width*o.layer.height,0)>25000000||png.length+payload.length+12>IMAGE_LIMIT){message.textContent='This layered drawing is too large to save. Remove a few objects or make a smaller drawing.';return null;}
+      const chunk=new Uint8Array(payload.length+12),view=new DataView(chunk.buffer);view.setUint32(0,payload.length);chunk.set(new TextEncoder().encode(layerChunk),4);chunk.set(payload,8);view.setUint32(payload.length+8,crc32(chunk.subarray(4,payload.length+8)));
+      const out=new Uint8Array(png.length+chunk.length),end=png.length-12;out.set(png.subarray(0,end));out.set(chunk,end);out.set(png.subarray(end),end+chunk.length);return encodeBytes(out);
+    }catch{message.textContent='Unable to encode this drawing. Your work is still open.';return null;}
+  }
+  async function readObjects(src){
+    try{
+      const bytes=pngBytes(src);if(!bytes||bytes.length>IMAGE_LIMIT)return null;
+      const view=new DataView(bytes.buffer);let pos=8,doc=null;
+      while(pos+12<=bytes.length){const n=view.getUint32(pos),end=pos+12+n;if(end>bytes.length)return null;
+        if(String.fromCharCode(...bytes.subarray(pos+4,pos+8))===layerChunk){doc=JSON.parse(new TextDecoder().decode(bytes.subarray(pos+8,pos+8+n)));break;}pos=end;}
+      if(!doc||doc.v!==1||doc.w!==canvas.width||doc.h!==canvas.height||!Array.isArray(doc.objects)||doc.objects.length>1000)return null;
+      const out=[];let pixelBudget=0;
+      for(const o of doc.objects){const r=o.r;if(!r||!['x','y','w','h'].every(k=>Number.isInteger(r[k]))||r.w<1||r.h<1||r.w>Math.max(canvas.width,canvas.height)||r.h>Math.max(canvas.width,canvas.height)||!Number.isFinite(o.a??0)||typeof o.p!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(o.p))return null;
+        const im=await loadImage(o.p);if(im.width>Math.max(canvas.width,canvas.height)||im.height>Math.max(canvas.width,canvas.height)||im.width<1||im.height<1||(pixelBudget+=im.width*im.height)>25000000)return null;const c=bitmap(im.width,im.height);c.getContext('2d').drawImage(im,0,0);const angle=normalize(o.a||0);out.push({rect:fitRect(r,angle),layer:c,angle});}
+      return out;
+    }catch{return null;}
+  }
   async function openDrawing(edit=false,img=selectedImage,header=false,entry=null,insertion=null){
     if(!storageReady||syncApplying||externalChange||deletedHere||dialog.open)return;
     if(edit&&!(header?globalThis.NotebookHeaderMedia?.drawing(entry):isNotebookDrawing(img)))return;
     capture();target={sheet:activeSheet(),range:insertion?insertion.range:inNotes(savedRange)?savedRange.cloneRange():null,img:edit?img:null,header,entry,headerAnchorLeft:header?insertion?.headerAnchorLeft??heading.selectionStart??0:null,headerAnchor:header?insertion?.headerAnchor??heading.selectionEnd??(heading.value||'').length:null};
     const token=++generation;
-    deselect();pointer=null;gesture=null;history=[];index=-1;tool='pen';ctx.clearRect(0,0,canvas.width,canvas.height);message.textContent='';
+    deselect();pointer=null;gesture=null;history=[];objects=[];index=-1;tool='pen';ctx.clearRect(0,0,canvas.width,canvas.height);message.textContent='';
     $('drawingTitle').textContent=header?(edit?'Edit header drawing':'Add header drawing'):(edit?'Edit drawing':'Add drawing');
     $('drawingInsert').textContent=edit?'Save drawing':header?'Insert in header':'Insert drawing';
     $('drawingOutputSizeLabel').hidden=edit;$('drawingOutputSize').value='50';
@@ -408,7 +412,7 @@
       try{
         const image=await loadImage(header?entry.src:img.src);
         if(token!==generation||!dialog.open)return;
-        ctx.drawImage(image,0,0,canvas.width,canvas.height);
+        const loaded=await readObjects(header?entry.src:img.src);if(token!==generation||!dialog.open)return;objects=loaded;if(!objects){const c=bitmap();c.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);objects=splitLegacy(c);}render();
       }catch{
         if(token!==generation||!dialog.open)return;
         dialog.close();alert('Unable to open that drawing. The original was not changed.');return;
@@ -427,22 +431,19 @@
   $('drawingBucket').addEventListener('click',()=>chooseTool('bucket'));
   $('drawingEraser').addEventListener('click',()=>chooseTool('eraser'));
   $('drawingMove').addEventListener('click',()=>chooseTool('move'));
-  $('drawingRotateLeft').addEventListener('click',()=>rotateDrawingSelection(-90));
-  $('drawingRotateRight').addEventListener('click',()=>rotateDrawingSelection(90));
-  $('drawingRotateApply').addEventListener('click',()=>rotateDrawingSelection($('drawingRotateAngle').value));
   shapeSelect.addEventListener('change',()=>chooseTool(shapeSelect.value||'pen'));
   fill.addEventListener('change',refresh);
   color.addEventListener('input',()=>{if(tool==='eraser')tool='pen';refresh();});
   width.addEventListener('input',refresh);
   $('drawingUndo').addEventListener('click',()=>step(-1));
   $('drawingRedo').addEventListener('click',()=>step(1));
-  $('drawingClear').addEventListener('click',()=>{if(!busy&&pointer===null){deselect();ctx.clearRect(0,0,canvas.width,canvas.height);checkpoint();}});
+  $('drawingClear').addEventListener('click',()=>{if(!busy&&pointer===null){deselect();objects=[];render();checkpoint();}});
   for(const id of ['drawingCancel','drawingCancelBottom'])$(id).addEventListener('click',()=>dialog.close());
-  dialog.addEventListener('close',()=>{deselect();generation++;target=null;pointer=null;gesture=null;history=[];index=-1;ctx.clearRect(0,0,canvas.width,canvas.height);});
+  dialog.addEventListener('close',()=>{deselect();generation++;target=null;pointer=null;gesture=null;history=[];objects=[];index=-1;ctx.clearRect(0,0,canvas.width,canvas.height);});
   $('drawingInsert').addEventListener('click',()=>{
     if(busy||pointer!==null||!target)return;
     if(activeSheet()!==target.sheet||syncApplying||externalChange||deletedHere){message.textContent='The notebook changed. Close the editor and try again.';return;}
-    const src=canvas.toDataURL('image/png'),outputSize=Number($('drawingOutputSize').value)||50;
+    const src=encodedDrawing();if(!src)return;const outputSize=Number($('drawingOutputSize').value)||50;
     if(target.header){
       const media=globalThis.NotebookHeaderMedia;
       const ok=target.entry?media?.replace(target.entry,src):media?.add(src,'Notebook drawing',$('drawingHeaderPlacement').value,outputSize,'behind',$('drawingHeaderPlacement').value==='next-left'?target.headerAnchorLeft:target.headerAnchor);
@@ -463,7 +464,7 @@
   });
   function copyCanvas(event=null){
     if(busy||pointer!==null)return;
-    const img=imageElement(canvas.toDataURL('image/png'));
+    const src=encodedDrawing();if(!src)return;const img=imageElement(src);
     const item={kind:'image',node:img},payload=encodeCut(item,true);
     writeSelectionClipboard(item,payload,event);
     rememberCut(payload,'Copied');
@@ -510,7 +511,7 @@
       // Paste over the current drawing, preserving its existing strokes.
       const rad=rotation*Math.PI/180,c=Math.abs(Math.cos(rad)),s=Math.abs(Math.sin(rad));
       const scale=Math.min(canvas.width/(image.width*c+image.height*s),canvas.height/(image.width*s+image.height*c));
-      ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(rad);ctx.drawImage(image,-image.width*scale/2,-image.height*scale/2,image.width*scale,image.height*scale);ctx.restore();
+      const imported=rotation===0?await readObjects(src):null;if(!dialog.open||token!==generation)return;if(imported)objects=[...objects,...imported];else{const c=bitmap(),lc=c.getContext('2d');lc.translate(canvas.width/2,canvas.height/2);lc.rotate(rad);lc.drawImage(image,-image.width*scale/2,-image.height*scale/2,image.width*scale,image.height*scale);const o=cropBitmap(c);if(o)objects=[...objects,o];}render();
       checkpoint();message.textContent='Drawing pasted. Use Undo if needed.';
     }catch{if(dialog.open&&token===generation)message.textContent='Could not read the clipboard. Try copying a drawing in the notepad first.';}
     finally{if(dialog.open&&token===generation)setBusy(false);}

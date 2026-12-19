@@ -1135,6 +1135,7 @@ markdownFile.addEventListener('change',async()=>{
   const file=markdownFile.files[0];if(!file)return;
   const message=$('importMessage');message.hidden=false;
   const tab=activePage(),sheet=activeSheet(),isPDF=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
+  if(!storageReady||syncApplying||externalChange||deletedHere||!tab||!sheet){message.textContent='Wait for the notebook to finish loading, then choose the file again.';markdownFile.value='';return;}
   if(!isPDF&&!/\.(md|markdown)$/i.test(file.name)){message.textContent='Choose a PDF file, or an older Markdown backup.';return;}
   if(file.size>64*1024*1024){message.textContent='This file is larger than 64 MiB. Split it into smaller files first.';return;}
   uploadMarkdown.disabled=true;message.textContent='Opening '+(isPDF?'PDF':'Markdown backup')+'…';
@@ -1143,7 +1144,7 @@ markdownFile.addEventListener('change',async()=>{
     let imported=[],description='';
     if(isPDF){
       pdf=await NotebookPDF.openPDF(file);
-      const embedded=await NotebookPDF.readSource(pdf);
+      let embedded=null;try{embedded=await NotebookPDF.readSource(pdf);}catch(error){console.warn('Optional notebook attachment could not be read.',error);}
       if(embedded){imported=[sanitizePDFPage(embedded)];description='Editable notebook page restored.';}
       else{
         if(pdf.numPages>100)throw new Error('PDF exceeds 100 pages. Split it into smaller documents first.');
@@ -1159,7 +1160,7 @@ markdownFile.addEventListener('change',async()=>{
         description=imported.length+' PDF page(s) imported '+(mode==='image'?'as images.':'as editable text.');
       }
     }else{imported=[parseMarkdownPage(await file.text(),file.name)];description='Markdown backup opened.';}
-    if(activePage()!==tab||activeSheet()!==sheet){message.textContent='The active page changed. Please upload the file again.';return;}
+    if(activePage()!==tab||activeSheet()!==sheet||syncApplying||externalChange||deletedHere){message.textContent='The notebook changed. Please upload the file again.';return;}
     snapshotPage();
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table')||sheet.ink?.length||sheet.headerMedia?.length);
     const targets=imported.map(({heading,html,headerSize,headerStyle,noteSize,noteFamily,ink,headerMedia})=>({heading,html,headerSize,headerStyle,noteSize,noteFamily,...(ink?.length?{ink}: {}),...(headerMedia?.length?{headerMedia}:{})}));

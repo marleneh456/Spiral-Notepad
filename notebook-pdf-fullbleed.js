@@ -16,21 +16,71 @@ function makePDF(images, source){
   stream(3,'/Type /EmbeddedFile /Subtype /application#2Fjson',bytes(JSON.stringify(source)));
   object(4,['<< /Type /Filespec /F ('+attachmentName+') /UF ('+attachmentName+') /AFRelationship /Data /Desc (Editable Spiral Notepad page) /EF << /F 3 0 R /UF 3 0 R >> >>']);
   images.forEach((im,i)=>{
-    const n=pageIds[i];
-    object(n,['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im '+(n+1)+' 0 R >> >> /Contents '+(n+2)+' 0 R >>']);
+    const n=pageIds[i],pdfHeight=im.logicalWidth&&im.logicalHeight?Math.max(792,Math.round(612*im.logicalHeight/im.logicalWidth*100)/100):792;
+    object(n,['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 '+pdfHeight+'] /Resources << /XObject << /Im '+(n+1)+' 0 R >> >> /Contents '+(n+2)+' 0 R >>']);
     stream(n+1,'/Type /XObject /Subtype /Image /Width '+im.width+' /Height '+im.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode',im.data);
-    stream(n+2,'',bytes('q\n612 0 0 792 0 0 cm\n/Im Do\nQ'));
+    stream(n+2,'',bytes('q\n612 0 0 '+pdfHeight+' 0 0 cm\n/Im Do\nQ'));
   });
   const start=length;add('xref\n0 '+(id+1)+'\n0000000000 65535 f \n');for(let n=1;n<=id;n++)add(String(offsets[n]).padStart(10,'0')+' 00000 n \n');
   add('trailer\n<< /Size '+(id+1)+' /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n');
   return new Blob(chunks,{type:'application/pdf'});
 }
-let reader;
+// HTTPS uses PDF.js's regular module worker. Local index.html cannot load
+// file:// ES modules or fetch adjacent binary resources in Chrome/Safari.
+// Lazy classic scripts and the bundled resource map work without a server.
+let reader,offlineReader;
+function classicScript(url){
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src=url;
+    script.onload=()=>resolve();script.onerror=()=>{script.remove();reject(new Error('Missing bundled PDF reader file: '+url.split('/').pop()+'. Extract the entire ZIP and keep the pdfjs folder.'));};
+    document.head.append(script);
+  });
+}
+async function loadOfflineReader(base){
+  if(!offlineReader)offlineReader=(async()=>{
+    if(!globalThis.SpiralPDFAssets)await classicScript(new URL('pdf-assets.offline.js',base).href);
+    if(!globalThis.pdfjsWorker?.WorkerMessageHandler)await classicScript(new URL('pdf.worker.offline.js',base).href);
+    // Always load this isolated classic build after a failed module attempt.
+    await classicScript(new URL('pdf.offline.js',base).href);
+    if(!globalThis.pdfjsLib?.getDocument||!globalThis.pdfjsWorker?.WorkerMessageHandler)throw new Error('The offline PDF reader could not start.');
+    return globalThis.pdfjsLib;
+  })().catch(error=>{offlineReader=null;throw error;});
+  return offlineReader;
+}
+class LocalPDFResources{
+  async fetch({kind,filename}){
+    const folder={cMapUrl:'cmaps',standardFontDataUrl:'standard_fonts',wasmUrl:'wasm'}[kind];
+    const encoded=globalThis.SpiralPDFAssets?.[folder+'/'+filename];
+    if(!encoded)throw new Error('Missing local PDF resource: '+filename);
+    return Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  }
+}
 async function openPDF(file){
-  const base=new URL('./pdfjs/',document.baseURI);
-  if(!reader)reader=import(new URL('pdf.min.mjs',base).href);
-  const pdfjs=await reader;pdfjs.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',base).href;
-  return pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),cMapUrl:new URL('cmaps/',base).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',base).href,wasmUrl:new URL('wasm/',base).href,iccUrl:new URL('iccs/',base).href,isEvalSupported:false,enableXfa:false}).promise;
+  const base=new URL('./pdfjs/',document.baseURI),raw=new Uint8Array(await file.arrayBuffer());
+  const settings={
+    cMapUrl:new URL('cmaps/',base).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',base).href,
+    wasmUrl:new URL('wasm/',base).href,iccUrl:new URL('iccs/',base).href,isEvalSupported:false,enableXfa:false
+  };
+  function openWith(pdfjs,offline){
+    pdfjs.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',base).href;
+    const task=pdfjs.getDocument({...settings,data:raw.slice(),...(offline?{BinaryDataFactory:LocalPDFResources,useWorkerFetch:false}: {})});
+    let canceled=false;
+    task.onPassword=(update,reason)=>{
+      const pass=prompt(reason===2?'Incorrect PDF password. Try again:':'Enter the password for this PDF:');
+      if(pass===null){canceled=true;task.destroy().catch(()=>{});}else update(pass);
+    };
+    return task.promise.catch(async error=>{try{await task.destroy();}catch{}if(canceled)throw new Error('PDF password entry canceled.');throw error;});
+  }
+  if(base.protocol==='file:')return openWith(await loadOfflineReader(base),true);
+  try{
+    if(!reader)reader=import(new URL('pdf.min.mjs',base).href).catch(error=>{reader=null;throw error;});
+    return await openWith(await reader,false);
+  }catch(error){
+    // Do not reload a malformed or password-protected file. Retry only
+    // reader/worker startup failures, including restrictive webviews.
+    if(!/worker|module|fetch|network|script|import/i.test(String(error?.message||error)))throw error;
+    return openWith(await loadOfflineReader(base),true);
+  }
 }
 async function readSource(pdf){
   const attachments=await pdf.getAttachments();
@@ -86,6 +136,49 @@ function border(ctx,r,s){
     ctx.setLineDash([]);
   }
 }
+/* Protect complete artwork boxes, including overlapping floating artwork.
+   Ordinary pages remain Letter. A box taller than a Letter sheet (or a
+   connected group of overlapping boxes) receives a taller sheet instead of
+   being clipped, so the original notebook positions and relative sizes stay. */
+function planPages(maxY,letterHeight,artwork,soft=[]){
+  const hard=[];
+  for(const [a,b] of artwork.filter(([a,b])=>Number.isFinite(a)&&Number.isFinite(b)&&b>a).sort((x,y)=>x[0]-y[0])){
+    const start=Math.max(0,Math.floor(a-1)),end=Math.ceil(b+1),last=hard.at(-1);
+    if(end<=start)continue;
+    if(last&&start<=last[1])last[1]=Math.max(last[1],end);else hard.push([start,end]);
+  }
+  const pages=[];maxY=Math.max(1,maxY,...hard.map(x=>x[1]));
+  let top=0;
+  while(top<maxY){
+    let bottom=Math.min(maxY,top+letterHeight);
+    const crossing=hard.find(([a,b])=>a<bottom&&b>bottom);
+    if(crossing){
+      // Never sacrifice artwork to enforce a minimum amount of content on a
+      // sheet. A very early crossing extends this sheet; otherwise break
+      // above the artwork and continue it on the next full sheet.
+      bottom=crossing[0]>top+letterHeight*.2?crossing[0]:crossing[1];
+    }
+    if(bottom<maxY&&bottom<=top+letterHeight){
+      // Preserve rows/text/ink when possible, without ever placing a break
+      // inside any artwork interval or introducing a tiny empty page.
+      for(let i=0;i<12;i++){
+        const entries=soft.filter(([a,b])=>a<bottom&&b>bottom&&a>top+letterHeight*.2&&b-a<letterHeight);
+        if(!entries.length)break;
+        let earlier=Math.min(...entries.map(([a])=>a));
+        const art=hard.find(([a,b])=>a<earlier&&b>earlier);
+        if(art)earlier=art[0];
+        if(earlier<=top+letterHeight*.2||earlier>=bottom)break;
+        bottom=earlier;
+      }
+    }
+    // Include the export's small trailing padding on an already-tall last
+    // sheet rather than creating a separate blank page.
+    if(bottom>top+letterHeight&&maxY-bottom<=12)bottom=maxY;
+    if(!(bottom>top))throw new Error('Unable to calculate a safe PDF page break.');
+    pages.push({top,bottom,height:Math.max(letterHeight,bottom-top)});top=bottom;
+  }
+  return pages;
+}
 /* Capture actual browser layout in a separate, inert copy. The live editor's
    selection, notes, and temporary cell highlights are never modified. */
 async function renderPDF(root,heading,source,prepare){
@@ -113,14 +206,14 @@ async function renderPDF(root,heading,source,prepare){
       Object.assign(img.style,{top:(box.top-liveOrigin.top)+'px',left:(box.left-liveOrigin.left)+'px',right:'auto',transform:'none',translate:'none',scale:'none',width:box.width+'px',height:box.height+'px',maxHeight:'none',maxWidth:'none'});
       img.style.setProperty('width',box.width+'px','important');
     });
-    const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=(source.page.heading||headerImages.length||source.page.ink?.some?.(mark=>mark?.region==='header'))?Math.max(75,headerRoot.offsetHeight):0;
+    const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=(source.page.heading||headerImages.length||source.page.ink?.some?.(mark=>['header','paper'].includes(mark?.region)))?Math.max(75,headerRoot.offsetHeight):0;
     const headerRect=headerRoot.getBoundingClientRect(),headerScale=width/Math.max(1,headerRect.width);
     const titleRect=heading.parentElement.getBoundingClientRect();
     const titleArea=headerImages.length?{x:(titleRect.left-headerRect.left)*headerScale,y:titleRect.top-headerRect.top,w:titleRect.width*headerScale,h:titleRect.height}:{x:0,y:0,w:width,h:headerH};
     const titleCenter=titleArea.x+titleArea.w/2;
     const pageBg=getComputedStyle(root.closest('.paper')).backgroundColor||'#fbfaf6',rule=getComputedStyle(root).getPropertyValue('--rule').trim()||'#bdc5c9',step=parseFloat(liveStyle.lineHeight)||32;
     const rect=r=>({x:r.left-origin.left,y:r.top-origin.top+headerH,w:r.width,h:r.height});
-    const commands=[],intervals=[],borders=[],backImages=[],frontImages=[];let maxY=headerH;
+    const commands=[],intervals=[],artworkIntervals=[],borders=[],backImages=[],frontImages=[];let maxY=headerH;
     const drawContained=(ctx,img,r)=>{
       const angle=Number(img.getAttribute('data-image-rotation'))||0;
       if(angle){
@@ -133,12 +226,14 @@ async function renderPDF(root,heading,source,prepare){
       ctx.drawImage(img,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);
     };
     const push=(r,draw,protect=false)=>{if(r.w<=0||r.h<=0)return;commands.push({r,draw});maxY=Math.max(maxY,r.y+r.h);if(protect)intervals.push([r.y,r.y+r.h]);};
+    const protectArtwork=r=>{if(r.w>0&&r.h>0){artworkIntervals.push([r.y,r.y+r.h]);maxY=Math.max(maxY,r.y+r.h);}};
     if(headerH){
       const title=String(source.page.heading||'').replace(/\t/g,'    '),style=headerFormat;
       for(const img of headerImages){
         if(!img.complete||!img.naturalWidth)continue;
         const box=img.getBoundingClientRect();
         const r={x:(box.left-headerRect.left)*headerScale,y:box.top-headerRect.top,w:box.width*headerScale,h:box.height};
+        protectArtwork(r);
         if(img.dataset.headerMediaLayer==='front')frontImages.push({r,draw:ctx=>drawContained(ctx,img,r),order:0});
         else push(r,ctx=>drawContained(ctx,img,r),true);
       }
@@ -157,6 +252,7 @@ async function renderPDF(root,heading,source,prepare){
       if(visibleColor(s.backgroundColor))for(const box of el.getClientRects()){const b=rect(box);push(b,ctx=>{ctx.fillStyle=s.backgroundColor;ctx.fillRect(b.x,b.y,b.w,b.h);});}
       if(tag==='IMG'){
         if(el.complete&&el.naturalWidth){
+          protectArtwork(r);
           const placement=el.getAttribute('data-image-layout'),draw=ctx=>(el.hasAttribute('data-image-top')||el.hasAttribute('data-image-rotation'))?drawContained(ctx,el,r):ctx.drawImage(el,r.x,r.y,r.w,r.h);
           if(placement==='front'||placement==='behind'){
             if(r.w>0&&r.h>0){
@@ -204,24 +300,23 @@ async function renderPDF(root,heading,source,prepare){
       const model=globalThis.NotebookInk.headerGeometry(title,width,headerH,titleCenter-fullWidth*scale/2,titleArea.y+(titleArea.h-textHeight)/2,textHeight,text=>measureContext.measureText(text.replace(/\t/g,'    ')).width*scale);
       headerInk=globalThis.NotebookInk.projectModel(model,safeInk);
     }
+    const paperInk=globalThis.NotebookInk?.projectModel(globalThis.NotebookInk.paperGeometry(width,headerH),safeInk)||[];
+    const inkOrder=new Map();for(const entry of pageInk)inkOrder.set(entry.mark,{entry,offset:headerH});for(const entry of headerInk)inkOrder.set(entry.mark,{entry,offset:0});for(const entry of paperInk)inkOrder.set(entry.mark,{entry,offset:0});
+    for(const entry of paperInk){const r=globalThis.NotebookInk.box(entry.paths.flat());maxY=Math.max(maxY,r.bottom+entry.mark.width);if(r.bottom>r.top)intervals.push([Math.max(0,r.top-entry.mark.width),r.bottom+entry.mark.width]);}
     for(const entry of pageInk){
       const r=globalThis.NotebookInk.box(entry.paths.flat());
       maxY=Math.max(maxY,r.bottom+headerH+entry.mark.width);
       if(r.bottom>r.top)intervals.push([Math.max(0,r.top+headerH-entry.mark.width),r.bottom+headerH+entry.mark.width]);
     }
     maxY=Math.max(maxY+12,Math.min(headerH+step*3,headerH+clone.scrollHeight));
-    // Letter-size pages; move a break above a row, line or image when it fits
-    // on one page, otherwise split a genuinely oversized item.
-    const maxHeight=width*792/612,images=[];let top=0;
-    while(top<maxY){
-      let bottom=Math.min(maxY,top+maxHeight);
-      if(bottom<maxY){for(let i=0;i<8;i++){const crossing=intervals.filter(([a,b])=>a<bottom&&b>bottom&&a>top+maxHeight*.2&&b-a<maxHeight);if(!crossing.length)break;bottom=Math.min(...crossing.map(([a])=>a));}}
-      // True full-bleed Letter paper: render the original notebook from
-      // edge to edge with no separate print margin or white page area.
-      // Always paint the full sheet, even when the note itself is short.
-      const height=bottom-top,fullWidth=width,fullHeight=maxHeight;
-      const scale=Math.min(2.5,1800/fullWidth),c=document.createElement('canvas');
-      c.width=Math.ceil(fullWidth*scale);c.height=Math.ceil(fullHeight*scale);
+    const maxHeight=width*792/612,images=[];
+    for(const page of planPages(maxY,maxHeight,artworkIntervals,intervals)){
+      const {top,bottom}=page,height=bottom-top,fullWidth=width,fullHeight=page.height;
+      // Retain standard Letter and original image scale whenever possible.
+      // For especially tall artwork reduce raster resolution, not the
+      // visible image size, to stay within typical mobile canvas limits.
+      const scale=Math.min(2.5,1800/fullWidth,8192/fullHeight,Math.sqrt(12000000/(fullWidth*fullHeight))),c=document.createElement('canvas');
+      c.width=Math.max(1,Math.ceil(fullWidth*scale));c.height=Math.max(1,Math.ceil(fullHeight*scale));
       const ctx=c.getContext('2d',{alpha:false});
       const paperColor=visibleColor(pageBg)?pageBg:'#fbfaf6';
       ctx.fillStyle=paperColor;ctx.fillRect(0,0,c.width,c.height);
@@ -239,13 +334,12 @@ async function renderPDF(root,heading,source,prepare){
       for(const cmd of commands)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of borders)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of frontImages)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
-      globalThis.NotebookInk?.paint(ctx,pageInk,headerH);
-      globalThis.NotebookInk?.paint(ctx,headerInk,0);
+      for(const mark of safeInk){const item=inkOrder.get(mark);if(item)globalThis.NotebookInk?.paint(ctx,[item.entry],item.offset);}
       ctx.restore();
-      images.push({width:c.width,height:c.height,logicalWidth:fullWidth,logicalHeight:fullHeight,data:jpegBytes(c)});c.width=c.height=1;top=bottom;
+      images.push({width:c.width,height:c.height,logicalWidth:fullWidth,logicalHeight:fullHeight,data:jpegBytes(c)});c.width=c.height=1;
     }
     return makePDF(images,source);
   }finally{host.remove();}
 }
-globalThis.NotebookPDF={makePDF,openPDF,readSource,importPage,renderPDF};
+globalThis.NotebookPDF={makePDF,openPDF,readSource,importPage,renderPDF,planPages};
 })();

@@ -425,7 +425,7 @@ LATEST UPDATE — PDF import and export
 - Download page (.pdf) creates a real Letter-size PDF of the current notebook page, with multiple PDF pages for longer notes. Text, tables, colors, highlights, paper lines and images are drawn in their notebook layout. The visible PDF is image-based (text does not become selectable in ordinary PDF readers); GIFs appear as a still frame.
 - The PDF also contains the original editable notebook page as an embedded JSON attachment. Upload that same PDF to restore editable text, tables, styles, highlights and original images. Printing/re-saving the PDF using another app may remove the attachment.
 - Upload page (.pdf) also accepts older .md backups. External PDFs give two choices: preserve their page appearance as images, or extract editable text (not OCR, and not a full formatting/table reconstruction). External multi-page PDFs create separate notebook pages; imports into an occupied page are inserted after it. File limit 64 MiB; external PDF limit 100 pages. Original notebook storage and device sync are unchanged.
-- Deploy ALL files and folders, including notebook-pdf.js and the pdfjs/ directory, to the same GitHub Pages repository. GitHub Pages serves the PDF reader's JavaScript modules and worker. Direct file:// opening may prevent PDF import due to browser module security restrictions; use the deployed HTTPS site for PDF import. No PDF is sent to a server.
+- Deploy ALL files and folders, including notebook-pdf.js and the pdfjs/ directory, to the same GitHub Pages repository. GitHub Pages serves the PDF reader's JavaScript modules and worker. Direct file:// opening now uses the bundled classic-script PDF reader and embedded binary resources, rather than blocked local ES modules. No PDF is sent to a server.
 - PDF.js is Apache-2.0 licensed; see pdfjs/LICENSE and included resource licenses.
 
 PDF FULL-PAGE BACKGROUND UPDATE: PDF exports fill the entire Letter sheet with the original notebook paper color and ruled lines, including the margins and blank area below notes. Content remains at its existing scale and inset; early page breaks retain full paper backgrounds. PDF import and embedded editable page data are unchanged.
@@ -516,3 +516,87 @@ Existing filled areas can be recolored. A fill that reaches the transparent
 canvas edge asks for confirmation so an open outline cannot accidentally
 fill the whole background. Undo and Redo work with each completed fill.
 The preset shape Fill shape checkbox remains available for pre-filled shapes.
+
+TRANSPARENT CANVAS AND INDIVIDUAL DRAWING OBJECTS
+The drawing editor shows a grey/white checkerboard to preview transparency.
+The checkerboard is CSS only and is not included in the inserted drawing,
+clipboard PNG or print. Each new pen stroke and preset shape is an independent
+editable object even when they overlap or touch. Choose Select / Move, tap an
+object, or choose it from the Object list (ordered back to front). Drag to
+move, use the resize handles, or use Rotation. Tap outside to deselect.
+A dragged selection box chooses the topmost intersecting object. Undo/Redo
+retain individual objects. Fill works on an individual enclosed object;
+multiple-stroke fills may be separate objects. Eraser clears pixels to
+transparency while preserving the remaining layers. PNGs saved from the
+editor include private layer data so editable objects survive reopening,
+notebook backup and sync. Existing flattened drawings can only be separated
+into connected components; overlapping pixels in those older PNGs cannot
+be reconstructed as their original shapes. External image apps/clipboard
+conversions may strip layer metadata. The existing 10 MiB image size limit
+still applies, and unusually large layered drawings may need fewer objects.
+
+Annotation object selection update
+----------------------------------
+Choose Annotate, then Select / Move. Click or tap an individual pen mark, line
+or circle in the header or notes to select it. Drag the mark to move it, drag
+the gold square to resize proportionally, or drag the gold round handle to
+rotate (the black label shows degrees). The red X removes only the selected
+mark after confirmation. Undo/Redo work for transformations and deletion.
+Selection outlines and handles never appear in saved content or PDF output.
+
+Drawing editor individual selection
+-----------------------------------
+Use the single Select / Move button, then click or touch one pen stroke,
+shape, or pasted drawing object. Drag the selected object to move it. The
+gold corner square resizes proportionally, the round gold handle rotates
+with a live degree display, and the red X deletes only that object. Tap
+empty space to deselect. Undo/Redo work with these changes. The blue
+selection outline and handles are editor-only, and the checkerboard is
+only a transparency preview. Saved layered PNGs retain object angles for
+future edits; older layered PNGs are still supported.
+
+More page annotation tools
+--------------------------
+The separate Annotation tools panel now also offers Highlight, Arrow and
+Rectangle. Highlight starts with translucent yellow and an independent
+brush width; choose any color or thickness, then drag across words. Arrow
+draws from the starting tail toward the end point. Rectangle draws a
+border from corner to opposite corner. All work across the header and body
+(including tables) without altering the text or paper layout. Select / Move
+selects each individual mark for moving, resizing, rotation or deletion.
+The new marks save with the page and are included in PDF rendering.
+
+Full-paper annotation coverage
+------------------------------
+Annotate now covers the entire notebook paper, including the heading,
+body, table cells, blank margins, and images or drawings on the page.
+Drag continuously across the header/body boundary, or use Select / Move
+to drag any existing annotation between these areas. All annotation tools,
+including rotation, resizing, erasing and deletion, use the same layer.
+When annotations are entirely over header or body text, the existing text
+anchoring is retained where possible. Marks crossing the boundary or in
+the paper margins use paper coordinates and are saved with that page.
+They do not move the text, art, tables or paper lines. The PDF renderer
+also includes the full-paper marks. Choose Done to return to regular editing.
+
+PDF upload repair
+-----------------
+Extract the complete ZIP and keep the pdfjs folder and all its contents.
+Upload page (.pdf) works with the normal PDF.js reader on GitHub Pages and
+uses a lazy-loaded offline classic-script fallback when opening index.html
+directly. The fallback stores fonts, CMaps and WASM resources locally.
+PDFs exported by Spiral Notepad restore the editable page, artwork and
+annotations. For other PDFs choose original appearance (page images) or
+editable text. The existing 64 MiB and 100-page import limits still apply.
+Complex PDFs may take longer when the local fallback processes them on the
+main thread. Password-protected PDFs prompt for the document password.
+
+PDF whole-artwork page breaks
+-----------------------------
+PDF export protects complete images and inserted drawings in the header
+and body, including in-front/behind-text and rotated artwork. When an
+image would cross a Letter page break, the exporter breaks before it.
+For exceptionally tall artwork or overlapping images that cannot fit on
+a normal sheet, the PDF uses a taller sheet to preserve the artwork and
+layout rather than dividing it. Other PDF sheets remain US Letter.
+The editable notebook and original image sizes/positions are unchanged.

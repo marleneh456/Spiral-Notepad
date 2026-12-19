@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=artwork-transform-controls-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=artwork-rotation-1" defer></script><script src="script.js?v=artwork-resize-1" defer></script><script src="notebook-drawing.js?v=15" defer></script><script src="notebook-header-media.js?v=14" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=4" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=full-paper-ink-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=whole-artwork-pdf-1" defer></script><script src="script.js?v=offline-pdf-import-1" defer></script><script src="notebook-drawing.js?v=17" defer></script><script src="notebook-header-media.js?v=14" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=4" defer></script><script src="notebook-ink-ui.js?v=8" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -13,10 +13,13 @@
           <button id="pageInkToggle" type="button" class="wide" aria-pressed="false" aria-label="Annotate words on page">Annotate</button>
           <div id="pageInkControls" class="page-ink-controls" hidden>
             <div class="page-ink-tools" role="group" aria-label="Page annotation tools">
+              <button type="button" data-ink-tool="move" aria-pressed="false">Select / Move</button>
               <button type="button" data-ink-tool="pen" aria-pressed="true">Pen</button>
+              <button type="button" data-ink-tool="highlight" aria-pressed="false">Highlight</button>
               <button type="button" data-ink-tool="line" aria-pressed="false">Line</button>
+              <button type="button" data-ink-tool="arrow" aria-pressed="false">Arrow</button>
+              <button type="button" data-ink-tool="rectangle" aria-pressed="false">Rectangle</button>
               <button type="button" data-ink-tool="circle" aria-pressed="false">Circle</button>
-              <button type="button" data-ink-tool="move" aria-pressed="false">Move</button>
               <button type="button" data-ink-tool="eraser" aria-pressed="false">Eraser</button>
             </div>
             <label class="ink-color-label">Color <input type="color" id="pageInkColor" value="#df2029" aria-label="Annotation color"></label>
@@ -60,10 +63,10 @@
             
             <div id="headerMediaNext" class="header-media-next" hidden></div>
             <div id="headerMediaBelow" class="header-media-below" hidden></div>
-            <svg id="headerInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
           </header>
           
-          <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div><svg id="pageInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div>
+          <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div></div>
+          <svg id="pageInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
         </section>
       </div>
       <nav class="page-navigation" aria-label="Notebook page navigation">
@@ -189,7 +192,7 @@
     <label class="drawing-width-label">Size <input id="drawingWidth" type="range" min="1" max="48" value="5" aria-label="Brush size"><output id="drawingWidthValue">5 px</output></label>
     <div class="drawing-buttons" role="group" aria-label="Drawing tools">
       <button type="button" id="drawingPen" aria-pressed="true">Pen</button>
-      <button type="button" id="drawingMove" aria-pressed="false">Move</button>
+      <button type="button" id="drawingMove" aria-pressed="false">Select / Move</button>
       <button type="button" id="drawingBucket" aria-pressed="false" title="Fill a closed area with the selected color">Fill</button>
       <button type="button" id="drawingEraser" aria-pressed="false">Eraser</button>
       <button type="button" id="drawingUndo" disabled>Undo</button>
@@ -229,8 +232,7 @@
     </div>
     <span class="indent-hint" id="drawingShapeHint">Choose a shape, then drag to resize it.</span>
   </div>
-  <div class="drawing-rotation-controls" id="drawingRotationControls" hidden><button type="button" id="drawingRotateLeft" disabled>↶ Rotate left 90°</button><button type="button" id="drawingRotateRight" disabled>↷ Rotate right 90°</button><label for="drawingRotateAngle">Rotate by °</label><input id="drawingRotateAngle" type="number" min="-360" max="360" step="1" value="15" disabled><button type="button" id="drawingRotateApply" disabled>Rotate</button></div>
-  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Draw, fill, move or resize objects using a mouse, touch or pen."></canvas><div id="drawingMoveOutline" hidden aria-hidden="true"><span class="drawing-resize-handle" data-resize-handle="nw"></span><span class="drawing-resize-handle" data-resize-handle="ne"></span><span class="drawing-resize-handle" data-resize-handle="sw"></span><span class="drawing-resize-handle" data-resize-handle="se"></span><span class="drawing-resize-handle" data-resize-handle="n"></span><span class="drawing-resize-handle" data-resize-handle="s"></span><span class="drawing-resize-handle" data-resize-handle="e"></span><span class="drawing-resize-handle" data-resize-handle="w"></span></div></div>
+  <div class="drawing-surface"><canvas id="drawingCanvas" width="960" height="640" tabindex="0" aria-label="Drawing canvas. Select an individual drawing to move, resize, rotate or delete it."></canvas><div id="drawingMoveOutline" hidden aria-hidden="true"></div><div id="drawingSelectionControls" hidden><button type="button" id="drawingResizeHandle" class="artwork-resize-handle" aria-label="Resize selected drawing object" title="Drag to resize"></button><button type="button" id="drawingRotateHandle" class="artwork-rotate-handle" aria-label="Rotate selected drawing object" title="Drag to rotate"></button><span id="drawingAngleLabel" class="artwork-angle-label" aria-hidden="true">0°</span><button type="button" id="drawingCloseObject" class="artwork-close-handle" aria-label="Delete selected drawing object" title="Delete selected object">×</button></div></div>
   <div class="drawing-clipboard">
     <button type="button" id="drawingCopy">Copy drawing</button>
     <button type="button" id="drawingPaste">Paste drawing</button>
