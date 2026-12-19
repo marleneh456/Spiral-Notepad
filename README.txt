@@ -1,3 +1,15 @@
+PHONE NOTEBOOK SCALE
+--------------------
+On screens up to 600 CSS pixels wide, the notebook displays saved text
+sizes (including the title, tables and individually sized words) at
+75%, and images/drawings at 75% of their normal responsive width.
+Laptop dimensions, saved font sizes and image widths are unchanged,
+including when synced between devices. The paper line grid is unchanged.
+Header and note horizontal scrollbars are above the notebook, outside
+the paper, and appear only when their corresponding content overflows.
+On phones, edge-anchored behind-title artwork reserves room next to the
+title where possible; intentionally overlapping artwork keeps its layer.
+
 ARTWORK MARGINS AND HEADER INDENT
 ---------------------------------
 Images and drawings respect the notebook writing margins and do not

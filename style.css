@@ -741,3 +741,75 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   background:repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - 5px), var(--rule) calc(var(--row) - 5px), var(--rule) calc(var(--row) - 4px), transparent calc(var(--row) - 4px), transparent var(--row));
   print-color-adjust:exact; -webkit-print-color-adjust:exact;
 }
+
+/* Overflow controls sit outside the paper, never covering header or note art. */
+.outside-scroll-strip { display:flex; align-items:center; gap:8px; padding:2px 4px; background:transparent; }
+.outside-scroll-strip[hidden] { display:none; }
+.outside-scroll-strip label { font-size:11px; color:#506171; white-space:nowrap; }
+.outside-scroll-strip .notebook-overflow-bar { flex:1 1 0; width:100%; min-width:0; }
+@media print { .outside-scroll-strip { display:none!important; } }
+/* View-only phone scale: desktop font-size and image-width metadata stay intact.
+   Keep the original line grid, editing controls, and paper positions. */
+@media screen and (max-width:600px) {
+  #heading { font-size:27px; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  #notes { font-size:13.5px; --default-table-size:13.5px; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  #notes h1 { font-size:18.75px; } #notes h2 { font-size:17.25px; }
+  #notes h3 { font-size:15.75px; } #notes h4 { font-size:14.25px; }
+  #notes h5 { font-size:13.5px; } #notes h6 { font-size:12px; }
+  #notes img { width:var(--mobile-image-width,75%) !important; }
+  #notes[data-font-size="10"], #notes [data-font-size="10"] { font-size:7.5px !important; }
+  #notes[data-font-size="11"], #notes [data-font-size="11"] { font-size:8.25px !important; }
+  #notes[data-font-size="12"], #notes [data-font-size="12"], #heading[data-font-size="12"] { font-size:9.0px !important; }
+  #notes[data-font-size="13"], #notes [data-font-size="13"], #heading[data-font-size="13"] { font-size:9.75px !important; }
+  #notes[data-font-size="14"], #notes [data-font-size="14"], #heading[data-font-size="14"] { font-size:10.5px !important; }
+  #notes[data-font-size="15"], #notes [data-font-size="15"], #heading[data-font-size="15"] { font-size:11.25px !important; }
+  #notes[data-font-size="16"], #notes [data-font-size="16"], #heading[data-font-size="16"] { font-size:12.0px !important; }
+  #notes[data-font-size="17"], #notes [data-font-size="17"], #heading[data-font-size="17"] { font-size:12.75px !important; }
+  #notes[data-font-size="18"], #notes [data-font-size="18"], #heading[data-font-size="18"] { font-size:13.5px !important; }
+  #notes[data-font-size="19"], #notes [data-font-size="19"], #heading[data-font-size="19"] { font-size:14.25px !important; }
+  #notes[data-font-size="20"], #notes [data-font-size="20"], #heading[data-font-size="20"] { font-size:15.0px !important; }
+  #notes[data-font-size="21"], #notes [data-font-size="21"], #heading[data-font-size="21"] { font-size:15.75px !important; }
+  #notes[data-font-size="22"], #notes [data-font-size="22"], #heading[data-font-size="22"] { font-size:16.5px !important; }
+  #notes[data-font-size="23"], #notes [data-font-size="23"], #heading[data-font-size="23"] { font-size:17.25px !important; }
+  #notes[data-font-size="24"], #notes [data-font-size="24"], #heading[data-font-size="24"] { font-size:18.0px !important; }
+  #notes[data-font-size="25"], #notes [data-font-size="25"], #heading[data-font-size="25"] { font-size:18.75px !important; }
+  #notes[data-font-size="26"], #notes [data-font-size="26"], #heading[data-font-size="26"] { font-size:19.5px !important; }
+  #heading[data-font-size="27"] { font-size:20.25px !important; }
+  #heading[data-font-size="28"] { font-size:21.0px !important; }
+  #heading[data-font-size="29"] { font-size:21.75px !important; }
+  #heading[data-font-size="30"] { font-size:22.5px !important; }
+  #heading[data-font-size="31"] { font-size:23.25px !important; }
+  #heading[data-font-size="32"] { font-size:24.0px !important; }
+  #heading[data-font-size="33"] { font-size:24.75px !important; }
+  #heading[data-font-size="34"] { font-size:25.5px !important; }
+  #heading[data-font-size="35"] { font-size:26.25px !important; }
+  #heading[data-font-size="36"] { font-size:27.0px !important; }
+  #heading[data-font-size="37"] { font-size:27.75px !important; }
+  #heading[data-font-size="38"] { font-size:28.5px !important; }
+  #heading[data-font-size="39"] { font-size:29.25px !important; }
+  #heading[data-font-size="40"] { font-size:30.0px !important; }
+  #heading[data-font-size="41"] { font-size:30.75px !important; }
+  #heading[data-font-size="42"] { font-size:31.5px !important; }
+  #heading[data-font-size="43"] { font-size:32.25px !important; }
+  #heading[data-font-size="44"] { font-size:33.0px !important; }
+  #heading[data-font-size="45"] { font-size:33.75px !important; }
+  #heading[data-font-size="46"] { font-size:34.5px !important; }
+  #heading[data-font-size="47"] { font-size:35.25px !important; }
+  #heading[data-font-size="48"] { font-size:36.0px !important; }
+  #heading[data-font-size="49"] { font-size:36.75px !important; }
+  #heading[data-font-size="50"] { font-size:37.5px !important; }
+  #heading[data-font-size="51"] { font-size:38.25px !important; }
+  #heading[data-font-size="52"] { font-size:39.0px !important; }
+  #heading[data-font-size="53"] { font-size:39.75px !important; }
+  #heading[data-font-size="54"] { font-size:40.5px !important; }
+  #heading[data-font-size="55"] { font-size:41.25px !important; }
+  #heading[data-font-size="56"] { font-size:42.0px !important; }
+  #heading[data-font-size="57"] { font-size:42.75px !important; }
+  #heading[data-font-size="58"] { font-size:43.5px !important; }
+  #heading[data-font-size="59"] { font-size:44.25px !important; }
+  #heading[data-font-size="60"] { font-size:45.0px !important; }
+  #heading[data-font-size="61"] { font-size:45.75px !important; }
+  #heading[data-font-size="62"] { font-size:46.5px !important; }
+  #heading[data-font-size="63"] { font-size:47.25px !important; }
+  #heading[data-font-size="64"] { font-size:48.0px !important; }
+}

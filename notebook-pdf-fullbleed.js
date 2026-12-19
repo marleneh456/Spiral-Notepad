@@ -102,12 +102,16 @@ async function renderPDF(root,heading,source,prepare){
   try{
     prepare(clone);
     await Promise.all([...clone.querySelectorAll('img'),...headerImages].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));
+    // Preserve the live view-only image widths, including the mobile scale.
+    const liveImages=[...root.querySelectorAll('img')],cloneImages=[...clone.querySelectorAll('img')];
+    cloneImages.forEach((img,i)=>{const live=liveImages[i];if(live)img.style.setProperty('--mobile-image-width',live.style.getPropertyValue('--mobile-image-width')||'75%');});
     const liveOrigin=root.getBoundingClientRect();
     const liveFixed=[...root.querySelectorAll('img[data-image-top]')],cloneFixed=[...clone.querySelectorAll('img[data-image-top]')];
     cloneFixed.forEach((img,i)=>{
       const live=liveFixed[i],box=live?.getBoundingClientRect();if(!box)return;
       if(live.hasAttribute('data-image-x')&&Number(getComputedStyle(live).zIndex)<0)img.setAttribute('data-image-layout','behind');
       Object.assign(img.style,{top:(box.top-liveOrigin.top)+'px',left:(box.left-liveOrigin.left)+'px',right:'auto',transform:'none',width:box.width+'px',height:box.height+'px',maxHeight:'none',maxWidth:'none'});
+      img.style.setProperty('width',box.width+'px','important');
     });
     const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=(source.page.heading||headerImages.length||source.page.ink?.some?.(mark=>mark?.region==='header'))?Math.max(75,headerRoot.offsetHeight):0;
     const headerRect=headerRoot.getBoundingClientRect(),headerScale=width/Math.max(1,headerRect.width);

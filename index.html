@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=paper-margin-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=paper-margin-1" defer></script><script src="script.js?v=paper-margin-1" defer></script><script src="notebook-drawing.js?v=13" defer></script><script src="notebook-header-media.js?v=9" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=phone-scale-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=3" defer></script><script src="notebook-pdf-fullbleed.js?v=phone-scale-1" defer></script><script src="script.js?v=phone-scale-1" defer></script><script src="notebook-drawing.js?v=13" defer></script><script src="notebook-header-media.js?v=10" defer></script><script src="notebook-ink-ui.js?v=5" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -30,6 +30,8 @@
           </div>
         </aside>
     <div class="notebook-column">
+      <div id="headingScrollStrip" class="outside-scroll-strip" hidden><label for="headingScroll">Scroll header</label><input id="headingScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook header horizontally" aria-controls="headingViewport"></div>
+      <div id="notesScrollStrip" class="outside-scroll-strip" hidden><label for="notesScroll">Scroll notes</label><input id="notesScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook text horizontally" aria-controls="notesViewport"></div>
       <div class="divider-strip" id="dividerStrip" aria-label="Notebook dividers">
         <input id="tabScrollbar" class="tab-scrollbar" type="range" min="0" max="10000" value="0" step="1" aria-label="Scroll notebook tabs" aria-controls="notebookTabs" hidden>
         <div id="notebookTabs" class="notebook-tabs" role="tablist" aria-label="Notebook pages" aria-describedby="tabOrderHint"></div>
@@ -40,12 +42,12 @@
         <section class="paper" aria-label="Notebook paper">
           <header class="paper-header" id="notebookHeader">
             <div class="header-main-row"><div id="headerMediaLeft" class="header-media-side" hidden></div><div id="headingViewport" class="notebook-scroll-viewport"><input id="heading" type="text" aria-label="Notebook header" autocomplete="off" maxlength="160"></div><div id="headerMediaRight" class="header-media-side" hidden></div></div>
-            <input id="headingScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook header horizontally" aria-controls="headingViewport" hidden>
+            
             <div id="headerMediaNext" class="header-media-next" hidden></div>
             <div id="headerMediaBelow" class="header-media-below" hidden></div>
             <svg id="headerInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
           </header>
-          <div id="notesScrollStrip" class="notes-scroll-strip" hidden><input id="notesScroll" class="notebook-overflow-bar" type="range" min="0" max="0" value="0" step="1" aria-label="Scroll notebook text horizontally" aria-controls="notesViewport"></div>
+          
           <div class="ruled-paper notebook-scroll-viewport" id="notesViewport"><div id="notes" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Notebook text" data-placeholder="Start writing here…" spellcheck="true"></div><svg id="pageInkLayer" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div>
         </section>
       </div>

@@ -154,6 +154,16 @@ function setFragmentAlignment(el, alignment) {
   el.style.textAlign = alignment;
 }
 function validImage(src) { return /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src); }
+function notebookViewScale(){return window.matchMedia('(max-width:600px)').matches ? .75 : 1;}
+function savedFontSize(el){
+  const scale=notebookViewScale();
+  return Math.round(parseFloat(getComputedStyle(el).fontSize)/scale);
+}
+function updateViewImageWidth(img){
+  const width=imageWidth(img),natural=img.naturalWidth;
+  img.style.setProperty('--mobile-image-width',width!==null?(width*.75)+'%':natural?'min('+(natural*.75)+'px, 75%)':'75%');
+}
+function refreshViewImageWidths(){for(const img of notes.querySelectorAll('img'))updateViewImageWidth(img);}
 function imageWidth(el) {
   const match = /^(\d{1,3})%$/.exec(el.style.width);
   return match && Number(match[1]) >= 1 && Number(match[1]) <= 100 ? Number(match[1]) : null;
@@ -514,6 +524,7 @@ function save(revealTabs = true) {
 }
 async function flushSaves(){if(saveWorker)await saveWorker;if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
 function layout() {
+  refreshViewImageWidths();
   refreshHeaderHighlight();
   refreshNotesOverflow();
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
@@ -557,6 +568,7 @@ function changed(saveContent=true) {
 // Artwork-only edits do not touch table themes, margins, text, line spacing,
 // or the ruled-paper background. The existing data is merely saved.
 function artworkChanged(){
+  refreshViewImageWidths();
   refreshBesideArtwork();
   refreshPageImagePicker();
   globalThis.NotebookPageInk?.refresh();
@@ -2124,7 +2136,7 @@ function besideGeometry(img,range,alignment,ratio,preferredTop=null,requestedWid
   // occupied rectangles; exact next-to-text placements keep their size.
   const margins=getComputedStyle(notes),left=Math.min(root.width/2,parseFloat(margins.paddingLeft)||0),right=Math.max(left,root.width-(parseFloat(margins.paddingRight)||0));
   const area={left,right,bottom:root.height};
-  const wanted=root.width*(requestedWidth??imageWidth(img)??25)/100,aspect=Math.max(.05,Math.min(100,ratio||1));
+  const wanted=root.width*(requestedWidth??imageWidth(img)??25)*notebookViewScale()/100,aspect=Math.max(.05,Math.min(100,ratio||1));
   const anchor=lineRect?.height?(alignment==='next-text-left'?lineRect.left:lineRect.right)-root.left:alignment==='next-text-left'?area.left:area.right;
   const slot=nextAlignment(alignment)?nextTextSlot(rects,area,anchor,y,wanted,aspect,alignment==='next-text-left'?'left':'right'):besideSlot(rects,area,y,alignment,wanted,aspect);
   if(!slot)return null;
@@ -2476,7 +2488,7 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   if(saveWorker)await saveWorker;
   if(unsavedSubject)alert('The image was inserted, but browser storage is full or unavailable. Download this page before closing the notebook.');
 });
-notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'&&fixedImageTop(e.target)===null)layout();},true);
+notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'){updateViewImageWidth(e.target);if(fixedImageTop(e.target)===null)layout();}},true);
 
 // Table design metadata is intentionally restricted to known presets, flags and
 // hex colors, rather than allowing arbitrary imported CSS or attributes.
@@ -2829,7 +2841,7 @@ let sizeContext=null;
 function updateSizePreview(){
   const isHeader=sizeTarget.value==='header', n=checkedFontSize(sizeValue.value,isHeader);
   const preview=$('textSizePreview');preview.textContent=isHeader?'Sample header':'Sample text';preview.style.fontFamily=isHeader?'Georgia, serif':'';preview.style.fontWeight=isHeader?'600':'400';
-  if(n!==null)preview.style.fontSize=n+'px';
+  if(n!==null)preview.style.fontSize=(n*notebookViewScale())+'px';
 }
 function configureSizeTarget(){
   const scope=sizeTarget.value, isHeader=scope==='header';
@@ -2837,8 +2849,8 @@ function configureSizeTarget(){
   const ctx=sizeContext;
   let el=scope==='header'?heading:scope==='notes'?notes:scope==='cell'||scope==='table'?ctx.cell:ctx.range?.startContainer;
   if(el?.nodeType===3)el=el.parentElement;
-  sizeValue.value=String(Math.max(Number(sizeValue.min),Math.min(Number(sizeValue.max),Math.round(parseFloat(getComputedStyle(el||notes).fontSize)))));
-  $('textSizeHelp').textContent=isHeader?'Header sizes: 12–64 px. The centered title area stays in place.':'Text sizes: 10–26 px to fit the existing 32 px paper lines. Only the chosen area changes.';
+  sizeValue.value=String(Math.max(Number(sizeValue.min),Math.min(Number(sizeValue.max),savedFontSize(el||notes))));
+  $('textSizeHelp').textContent=isHeader?'Header sizes: 12–64 px (saved laptop sizes; phone view is 25% smaller).':'Text sizes: 10–26 px (saved laptop sizes; phone view is 25% smaller). Only the chosen area changes.';
   $('textSizePresets').replaceChildren();
   for(const n of isHeader?[18,24,30,36,42,48,56,64]:[10,12,14,16,18,20,22,24,26]){
     const b=document.createElement('button');b.type='button';b.textContent=n+' px';b.addEventListener('click',()=>{sizeValue.value=n;updateSizePreview();});$('textSizePresets').append(b);
@@ -3005,7 +3017,7 @@ textColorDialog.addEventListener('close',()=>{textColorContext=null;});
 
 // Marker formatting stays independent from foreground color and table fill.
 // View-only horizontal scrolling. These controls are outside the saved note HTML.
-const headingViewport=$('headingViewport'), headingScroll=$('headingScroll');
+const headingViewport=$('headingViewport'), headingScroll=$('headingScroll'),headingScrollStrip=$('headingScrollStrip');
 const notesViewport=$('notesViewport'), notesScroll=$('notesScroll'), notesScrollStrip=$('notesScrollStrip');
 const headerMeasure=document.createElement('canvas').getContext('2d');
 function syncOverflowBar(view,bar,visibility=bar){
@@ -3017,7 +3029,7 @@ function syncOverflowBar(view,bar,visibility=bar){
   bar.style.setProperty('--scroll-thumb',`${thumb}px`);
   bar.setAttribute('aria-valuetext',`${Math.round(max?100*view.scrollLeft/max:0)}%`);
 }
-for(const [view,bar,strip] of [[headingViewport,headingScroll,headingScroll],[notesViewport,notesScroll,notesScrollStrip]]){
+for(const [view,bar,strip] of [[headingViewport,headingScroll,headingScrollStrip],[notesViewport,notesScroll,notesScrollStrip]]){
   view.addEventListener('scroll',()=>syncOverflowBar(view,bar,strip),{passive:true});
   bar.addEventListener('input',()=>{view.scrollLeft=Number(bar.value);});
   // A mouse drag on the scrollbar should not discard the editor's selection.
@@ -3038,6 +3050,7 @@ function refreshNotesOverflow(){
 function refreshHeaderHighlight(){
   const color=checkedTextColor(heading.style.backgroundColor);
   heading.style.setProperty('--header-highlight',color||'transparent');
+  globalThis.NotebookHeaderMedia?.reserveMobileTitleSpace();
   const cs=getComputedStyle(heading);
   if(headerMeasure)headerMeasure.font=`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   const textWidth=Math.ceil(headerMeasure?headerMeasure.measureText(headerTabDisplay(heading.value)).width:headerTabDisplay(heading.value).length*parseFloat(cs.fontSize)*.6);
@@ -3048,7 +3061,7 @@ function refreshHeaderHighlight(){
   }
   heading.style.setProperty('--header-highlight-width',color&&heading.value?`${Math.min(heading.clientWidth,textWidth+2)}px`:'0px');
   heading.style.setProperty('--header-highlight-height',cs.lineHeight);
-  syncOverflowBar(headingViewport,headingScroll);
+  syncOverflowBar(headingViewport,headingScroll,headingScrollStrip);
   globalThis.NotebookHeaderMedia?.fitSides();
   globalThis.NotebookPageInk?.refresh();
 }
