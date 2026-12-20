@@ -11,6 +11,7 @@
   const message=text=>status.textContent=text;
   function select(index){
     selected=Number.isInteger(index)&&list()[index]?index:-1;
+    if(selected>=0){releaseEditorHold();editorTarget='header';clearTableSelection();selectImage(null);}
     picker.value=selected<0?'':String(selected);
     const item=list()[selected];
     actions.hidden=!item;
@@ -104,7 +105,6 @@
         img.addEventListener('click',()=>{selectImage(null);select(i);});
         img.addEventListener('focus',()=>{selectImage(null);select(i);});
         img.addEventListener('keydown',e=>{
-          if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='c'){e.preventDefault();e.stopPropagation();copy();}
           if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();remove();}
         });
         img.addEventListener('dblclick',()=>{if(drawing(item))$('editHeaderDrawing').click();});
@@ -159,11 +159,25 @@
   function remove(){
     return removeAt(selected);
   }
-  function copy(){
-    const entry=list()[selected];if(!entry||!editable())return;
-    const img=document.createElement('img');img.src=entry.src;img.alt=entry.alt;setImageRotation(img,entry.rotation||0);
+  function copy(event=null){
+    const entry=list()[selected];if(!entry||!editable())return false;
+    const img=document.createElement('img');img.src=entry.src;img.alt=entry.alt;
+    img.style.width=entry.size+'%';
+    setImageAlignment(img,entry.position==='left'||entry.position==='next-left'?'left':entry.position==='right'||entry.position==='next'?'right':'center');
+    setImagePlacement(img,entry.layer==='front'?'front':'behind',0);setImageRotation(img,entry.rotation||0);
     const item={kind:'image',node:img},payload=encodeCut(item,true);
-    writeSelectionClipboard(item,payload,null);rememberCut(payload,'Copied');message('Copied. Paste into a header, notes or drawing editor.');
+    // The body uses ordinary canvas image layout, while the next header
+    // receives the original header-specific placement information.
+    const {src,alt,...artwork}=entry;payload.headerArtwork=artwork;
+    writeSelectionClipboard(item,payload,event);rememberCut(payload,'Copied');
+    message('Copied. Press Ctrl+V (or Command+V) in a header or notes.');
+    return true;
+  }
+  function cutCopied(){
+    if(selected<0||!editable())return false;
+    const ok=assign(list().filter((_,i)=>i!==selected),-1);
+    if(ok){message('Header item cut. Paste to restore a copy.');globalThis.NotebookArtworkResize?.cancel();heading.focus({preventScroll:true});}
+    return ok;
   }
   async function useFile(file,sheet,alt){
     if(!file||!clipboardImageType.test(file.type)||file.size>IMAGE_LIMIT){message('Choose a PNG, JPEG, GIF, WebP, BMP or AVIF under 10 MiB.');return;}
@@ -173,10 +187,42 @@
     }catch{if(activeSheet()===sheet)message('Unable to open this image. Try a different file.');}
   }
   function pastePayload(payload,sheet){
-    if(activeSheet()!==sheet||payload?.kind!=='image')return false;
+    if(activeSheet()!==sheet||payload?.kind!=='image'||!editable())return false;
     const template=document.createElement('template');template.innerHTML=cleanHTML(payload.html);
-    const img=template.content.querySelector('img');
-    return !!img&&add(img.getAttribute('src'),img.alt||'Header image','right',50,'behind',undefined,imageRotation(img));
+    const img=template.content.querySelector('img');if(!img)return false;
+    const source=img.getAttribute('src'),alt=img.alt||'Header image';
+    if(payload.headerArtwork){
+      if(list().length>=24){message('The header has reached its 24-item limit. Remove an item first.');return false;}
+      const entry=sanitizeHeaderMedia([{...payload.headerArtwork,src:source,alt}])[0];if(!entry)return false;
+      // A copy at the exact same free position would visually hide the new
+      // item behind the original. Offset same-position duplicates slightly.
+      if((entry.position==='next'||entry.position==='next-left')&&list().some(i=>i.src===entry.src&&i.position===entry.position&&i.anchor===entry.anchor)){
+        const slot=headerNextSlot(entry.anchor,entry.size,entry.position);
+        const box=root.getBoundingClientRect(),cs=getComputedStyle(root),left=parseFloat(cs.paddingLeft)||0,right=parseFloat(cs.paddingRight)||0;
+        if(slot){
+          entry.position='free';delete entry.anchor;
+          entry.x=Math.max(0,Math.min(100,(slot.x-left)/Math.max(1,box.width-left-right-slot.w)*100));
+          entry.y=0;
+          entry.x=entry.x>94?Math.max(0,entry.x-6):entry.x+6;entry.y+=6;
+        }
+      }
+      if(entry.position==='free'&&list().some(i=>i.src===entry.src&&i.position==='free'&&i.x===entry.x&&i.y===entry.y)){
+        entry.x=entry.x>94?Math.max(0,entry.x-6):entry.x+6;
+        entry.y=entry.y>94?Math.max(0,entry.y-6):entry.y+6;
+      }
+      const ok=assign([...list(),entry],list().length);
+      if(ok){message('Header item pasted. Drag it to move or resize.');focusPastedHeader();}
+      return ok;
+    }
+    const alignment=imageAlignment(img);
+    const ok=add(source,alt,alignment==='left'||alignment==='next-text-left'?'left':'right',Math.max(5,imageWidth(img)||50),imagePlacement(img)==='front'?'front':'behind',undefined,imageRotation(img));
+    if(ok)focusPastedHeader();
+    return ok;
+  }
+  function focusPastedHeader(){
+    const resize=globalThis.NotebookArtworkResize;
+    if(resize?.selectHeader)resize.selectHeader(selected);
+    else {resize?.cancel();const paper=root.closest('.paper');paper.tabIndex=-1;paper.focus({preventScroll:true});}
   }
   async function pasteButton(){
     if(!editable()||pasteBusy)return;
@@ -196,14 +242,15 @@
     finally{pasteBusy=false;}
   }
   function pasteEvent(e){
-    if(!editable())return;
+    if(!editable()||e.defaultPrevented)return;
     const data=e.clipboardData;if(!data)return;
     const sheet=activeSheet(),html=clipboardDataText(data,'text/html'),plain=clipboardDataText(data,'text/plain');
     const payload=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(html);
     const source=clipboardImageSource(html);
-    const file=[...data.items].find(item=>item.kind==='file'&&clipboardImageType.test(item.type))?.getAsFile()||[...data.files].find(f=>clipboardImageType.test(f.type));
+    const file=Array.from(data.items||[]).find(item=>item.kind==='file'&&clipboardImageType.test(item.type))?.getAsFile()||Array.from(data.files||[]).find(f=>clipboardImageType.test(f.type));
+    if(payload?.kind==='rich'){if(e.target===heading){e.preventDefault();pasteRichHeader({...payload,plain}); }return;}
     if(payload?.kind==='image'){e.preventDefault();pastePayload(payload,sheet);return;}
-    if(drawingClipboardMarker(plain)){
+    if(imageClipboardMarker(plain)){
       e.preventDefault();
       if(cutItem?.plain===plain)pastePayload(cutItem,sheet);
       else store.readCutClipboard().then(saved=>{if(saved?.plain===plain)pastePayload(saved,sheet);}).catch(()=>{});
@@ -224,12 +271,17 @@
   $('headerMediaLayer').addEventListener('change',()=>update({layer:$('headerMediaLayer').value}));
   size.addEventListener('input',()=>{$('headerMediaSizeValue').textContent=size.value+'%';});
   size.addEventListener('change',()=>resizeAt(selected,Number(size.value)));
-  $('copyHeaderMedia').addEventListener('click',copy);
+  $('copyHeaderMedia').addEventListener('click',()=>copy());
   $('removeHeaderMedia').addEventListener('click',remove);
+  for(const el of [heading,notes]){
+    el.addEventListener('pointerdown',()=>{if(selected>=0)select(-1);},true);
+    el.addEventListener('focus',()=>{if(selected>=0)select(-1);});
+  }
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&selected>=0)select(-1);},true);
   heading.addEventListener('paste',pasteEvent);
   $('headingViewport').addEventListener('scroll',fitSides,{passive:true});
   root.addEventListener('paste',e=>{if(e.target!==heading)pasteEvent(e);});
   function renderAfterMove(index=-1){selected=index;render();}
-  globalThis.NotebookHeaderMedia={load,clear,add,replace,pastePayload,pasteButton,fitSides,reserveMobileTitleSpace,renderAfterMove,selectAt:select,resizeAt,rotateAt,removeAt,selected:()=>list()[selected],drawing};
+  globalThis.NotebookHeaderMedia={load,clear,add,replace,pastePayload,pasteButton,handlePaste:pasteEvent,copySelected:copy,cutCopied,fitSides,reserveMobileTitleSpace,renderAfterMove,selectAt:select,resizeAt,rotateAt,removeAt,selected:()=>list()[selected],drawing};
   bootReady.then(()=>{load();layout();});
 })();

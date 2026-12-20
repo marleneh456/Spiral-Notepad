@@ -40,7 +40,7 @@
     gesture=null;selected=null;active=value;drawSelection();
     if(value){
       globalThis.NotebookArtworkResize?.cancel();globalThis.NotebookArtworkMove?.cancel();notes.blur();heading.blur();window.getSelection()?.removeAllRanges();
-      releaseEditorHold();selectImage(null);clearTableSelection();hideLinkPreview();closeTableMenu();
+      releaseEditorHold();globalThis.NotebookHeaderMedia?.selectAt(-1);selectImage(null);clearTableSelection();hideLinkPreview();closeTableMenu();
       setMode('pen');
     }else showStatus('');
     controls();render();
@@ -80,6 +80,7 @@
   function selectedItem(){return selected?.region.projected.find(item=>item.mark===selected.mark)||null;}
   function drawSelection(paths=null,angle=null,strokeWidth=null){
     const item=selectedItem();
+    $('pageInkCopy').disabled=!active||!item||!canEdit();
     if(!active||mode!=='move'||!item){selectionSurface.hidden=true;return;}
     const region=selected.region,p=paper.getBoundingClientRect(),r=region.svg.getBoundingClientRect(),a=angle??item.mark.angle??0,g=geometry(paths||item.paths,a,strokeWidth??item.mark.width),rad=a*Math.PI/180;
     const cx=r.left-p.left+g.cx,cy=r.top-p.top+g.cy;
@@ -325,8 +326,47 @@
   $('pageInkUndo').addEventListener('click',()=>step(true));
   $('pageInkRedo').addEventListener('click',()=>step(false));
   $('pageInkClear').addEventListener('click',()=>{if(!gesture&&marks().length&&canEdit()&&confirm('Remove all pen marks on this page? Your typed notes will stay.')){selected=null;commit([]);}});
+  // Copy an editable annotation independently of the text/image DOM.
+  function copyAnnotation(event=null,cut=false){
+    const item=selectedItem();if(!item||!canEdit()||gesture)return false;
+    const rect=paperRegion.svg.getBoundingClientRect(),b=ink.box(item.paths.flat());
+    const payload={kind:'ink',plain:'Spiral annotation ['+makeSubjectId()+']',ink:{
+      mark:item.mark,paths:item.paths.map(path=>path.map(([x,y])=>[x-b.left,y-b.top])),
+      x:b.left/Math.max(1,rect.width),y:b.top
+    }};
+    if(!writeRichClipboard(payload,event))return false;
+    if(cut){selected=null;commit(marks().filter(m=>m!==item.mark));}
+    showStatus(cut?'Annotation cut. Paste to restore it.':'Annotation copied. Paste it on this or another page.');return true;
+  }
+  function pastePayload(payload){
+    if(payload?.kind!=='ink'||!canEdit()||gesture||marks().length>=ink.MAX_MARKS)return false;
+    const source=payload.ink,mark=ink.sanitize([source?.mark])[0],paths=source?.paths;
+    if(!mark||!Array.isArray(paths)||!paths.length||paths.some(p=>!Array.isArray(p)||!p.length)||paths.reduce((n,p)=>n+p.length,0)>ink.MAX_POINTS||paths.some(p=>p.some(v=>!Array.isArray(v)||v.length!==2||v.some(n=>!Number.isFinite(n)||n<0||n>1000000))))return false;
+    const r=paper.getBoundingClientRect(),w=Math.max(1,r.width),h=Math.max(1,r.height);
+    const b=ink.box(paths.flat()),scale=Math.min(1,(w-8)/Math.max(1,b.right),(h-8)/Math.max(1,b.bottom));
+    if(scale<=0)return false;
+    const x=Math.min(Math.max(2,Number(source.x||0)*w+12),Math.max(2,w-b.right*scale-2));
+    const y=Math.min(Math.max(2,Number(source.y||0)+12),Math.max(2,h-b.bottom*scale-2));
+    const moved=paths.map(p=>p.map(([px,py])=>[x+px*scale,y+py*scale]));
+    // Paper anchoring avoids attaching a copied mark to an unrelated word.
+    const next=ink.transformMark(paperRegion.model(),moved,mark,mark.width,mark.angle||0);
+    if(!next)return false;
+    commit([...marks(),next]);showStatus('Annotation pasted. Select / Move to reposition it.');return true;
+  }
+  async function pasteAnnotation(){
+    await cutWrite;let payload=cutItem;
+    if(!cutMemoryOnly)try{payload=await store.readCutClipboard()||payload;}catch{}
+    if(!pastePayload(payload))showStatus('Copy an annotation first.');
+  }
+  $('pageInkCopy').addEventListener('click',()=>copyAnnotation());
+  $('pageInkPaste').addEventListener('click',pasteAnnotation);
   document.addEventListener('keydown',e=>{
     if(!active||e.target.matches?.('input,select,[contenteditable="true"]'))return;
+    if((e.ctrlKey||e.metaKey)&&!e.altKey){
+      const key=e.key.toLowerCase();
+      if((key==='c'||key==='x')&&copyAnnotation(null,key==='x')){e.preventDefault();e.stopImmediatePropagation();return;}
+      if(key==='v'){e.preventDefault();e.stopImmediatePropagation();void pasteAnnotation();return;}
+    }
     if(e.key==='Escape'){if(selected){selected=null;drawSelection();}else setActive(false);e.preventDefault();}
     if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();step(e.key.toLowerCase()==='z'&&!e.shiftKey);}
   });
@@ -338,6 +378,6 @@
   heading.addEventListener('scroll',refresh,{passive:true});
   window.addEventListener('resize',refresh,{passive:true});
   if(window.ResizeObserver){const observer=new ResizeObserver(refresh);observer.observe(notes);observer.observe(headerRoot);observer.observe(paper);}
-  globalThis.NotebookPageInk={refresh,load,clearPage};
+  globalThis.NotebookPageInk={refresh,load,clearPage,pastePayload,isSelected:()=>active&&!!selectedItem()};
   bootReady.then(()=>{sheet=activeSheet();refresh();});
 })();

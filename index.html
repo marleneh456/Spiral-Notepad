@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=mobile-annotate-label-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=whole-artwork-pdf-1" defer></script><script src="script.js?v=offline-pdf-import-1" defer></script><script src="notebook-drawing.js?v=17" defer></script><script src="notebook-header-media.js?v=14" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=4" defer></script><script src="notebook-ink-ui.js?v=8" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=table-delete-actions-3"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=whole-artwork-pdf-1" defer></script><script src="script.js?v=table-delete-actions-3" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=header-clipboard-2" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=header-clipboard-2" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -27,7 +27,7 @@
             <div class="page-ink-tools">
               <button type="button" id="pageInkUndo" disabled>Undo</button>
               <button type="button" id="pageInkRedo" disabled>Redo</button>
-              <button type="button" id="pageInkClear" disabled>Clear ink</button>
+              <button type="button" id="pageInkCopy" disabled>Copy mark</button><button type="button" id="pageInkPaste">Paste mark</button><button type="button" id="pageInkClear" disabled>Clear ink</button>
             </div>
             <p id="pageInkStatus" role="status" aria-live="polite"></p>
           </div>
@@ -129,7 +129,7 @@
         <button class="wide" id="addHeaderImage" type="button">Add header image</button>
         <input id="headerImageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
         <button class="wide" id="addHeaderDrawing" type="button">Add header drawing</button>
-        <button class="wide" id="pasteHeaderMedia" type="button">Paste into header</button>
+        <button class="wide" id="pasteHeaderMedia" type="button" title="Paste copied artwork into header (Ctrl+V / Command+V)">Paste into header</button>
         <label for="headerMediaSelect">Select header image or drawing</label>
         <select id="headerMediaSelect"><option value="">Choose an item</option></select>
         <div id="headerMediaActions" hidden>
@@ -142,7 +142,7 @@
           <button class="wide" id="resizeHeaderArtwork" type="button">Select &amp; resize</button>
           <button class="wide" id="moveHeaderArtwork" type="button">Move artwork</button>
           <button class="wide" id="editHeaderDrawing" type="button" hidden>Edit drawing</button>
-          <button class="wide" id="copyHeaderMedia" type="button">Copy item</button>
+          <button class="wide" id="copyHeaderMedia" type="button" title="Copy selected header image or drawing (Ctrl+C / Command+C)">Copy item</button>
           <button class="wide danger" id="removeHeaderMedia" type="button">Remove item</button>
         </div>
         <p class="indent-hint" id="headerMediaStatus" role="status" aria-live="polite"></p>
@@ -167,8 +167,9 @@
         <button class="wide" type="button" id="resizeBodyArtwork" disabled>Select &amp; resize</button>
         <button class="wide" type="button" id="moveBodyArtwork" disabled>Move artwork</button>
         <div id="imageRotationControls" class="art-rotation-controls" hidden><label for="imageRotationAngle">Rotation (degrees)</label><div class="tool-grid two"><button type="button" id="rotateImageLeft">↶ 90° left</button><button type="button" id="rotateImageRight">↷ 90° right</button></div><div class="rotation-angle-row"><input id="imageRotationAngle" type="number" min="-360" max="360" step="1" value="0" aria-label="Artwork rotation angle"><button type="button" id="applyImageRotation">Apply</button><button type="button" id="resetImageRotation">Reset</button></div></div>
-        <button class="wide" type="button" id="pasteCutItem"><span class="tool-icon" aria-hidden="true">▤</span> Paste copied or cut item</button>
-        <p id="cutClipboardStatus" class="indent-hint" role="status" aria-live="polite">Copy or cut images, tables or selected cells to reuse them here.</p>
+        <button class="wide" type="button" id="copyRichSelection"><span class="tool-icon" aria-hidden="true">▣</span> Copy selection</button>
+        <button class="wide" type="button" id="pasteCutItem"><span class="tool-icon" aria-hidden="true">▤</span> Paste selection</button>
+        <p id="cutClipboardStatus" class="indent-hint" role="status" aria-live="polite">Copy selected text or items, including header pictures, with formatting. Use Ctrl+C and Ctrl+V, or these buttons.</p>
         <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" hidden>
         <button class="wide" type="button" id="link"><span class="tool-icon">↗</span> Insert link</button>
         <button class="wide" type="button" id="table" aria-expanded="false" aria-controls="tableMenu"><span class="tool-icon">▦</span> Insert table <span class="table-chevron" aria-hidden="true">⌄</span></button>
@@ -458,6 +459,6 @@
     <div class="dialog-actions highlight-actions"><button type="button" id="cancelHighlight">Cancel</button><button type="button" id="removeHighlight">No highlight</button><button class="primary" type="submit" id="applyHighlight">Apply highlight</button></div>
   </form>
 </dialog>
-<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button type="button" id="imageLayoutSelection" hidden>Size &amp; layout</button><button type="button" id="resizeArtworkSelection" hidden>Resize</button><button type="button" id="moveArtworkSelection" hidden>Move</button><button type="button" id="rotateImageLeftSelection" hidden>↶ 90°</button><button type="button" id="rotateImageRightSelection" hidden>↷ 90°</button><button type="button" id="bringImageFront" hidden>Bring to front</button><button type="button" id="sendImageBack" hidden>Send to back</button><button id="copyWordsSelection" type="button" title="Copy just the selected words, without cell or table formatting" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
+<section id="selectionActions" aria-label="Selected item actions" hidden><span id="selectionActionLabel" role="status"></span><button id="copySelection" type="button" title="Copy the selected item (Ctrl+C or Command+C)">Copy cells</button><button type="button" id="editSelectedDrawing" hidden>Edit drawing</button><button type="button" id="imageLayoutSelection" hidden>Size &amp; layout</button><button type="button" id="resizeArtworkSelection" hidden>Resize</button><button type="button" id="moveArtworkSelection" hidden>Move</button><button type="button" id="rotateImageLeftSelection" hidden>↶ 90°</button><button type="button" id="rotateImageRightSelection" hidden>↷ 90°</button><button type="button" id="bringImageFront" hidden>Bring to front</button><button type="button" id="sendImageBack" hidden>Send to back</button><button id="copyWordsSelection" type="button" title="Copy selected words with text formatting, without cell backgrounds or borders" hidden>Copy words</button><button id="cutSelection" type="button" title="Ctrl+X or Command+X">Cut</button><button id="deleteWordsSelection" type="button" title="Remove only the selected words, keeping the cells and any pictures" hidden>Delete words</button><button id="deleteSelection" type="button" title="Backspace or Delete">Delete</button><button id="cancelSelection" type="button" aria-label="Cancel selection">×</button></section>
 <button id="backToTop" type="button" aria-label="Back to top" title="Back to top" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg><span>Back to top</span></button>
 </body></html>

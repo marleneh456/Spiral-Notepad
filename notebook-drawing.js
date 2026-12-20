@@ -470,14 +470,14 @@
     rememberCut(payload,'Copied');
     message.textContent='Drawing copied. Paste here or on another notebook page.';
   }
-  async function localDrawing(){
+  async function localDrawing(allowImage=false){
     await cutWrite;
     let payload=cutItem;
     if(!cutMemoryOnly)try{payload=await store.readCutClipboard()||payload;}catch{}
     if(payload?.kind!=='image')return null;
     const t=document.createElement('template');t.innerHTML=cleanHTML(payload.html);
     const img=t.content.firstElementChild;
-    return isNotebookDrawing(img)?{payload,src:img.src,rotation:imageRotation(img)}:null;
+    return (isNotebookDrawing(img)||allowImage&&img?.tagName==='IMG'&&validImage(img.getAttribute('src')||''))?{payload,src:img.src,rotation:imageRotation(img)}:null;
   }
   async function pasteIntoCanvas(event=null){
     if(busy||pointer!==null)return;
@@ -486,19 +486,21 @@
       let src=null,rotation=0;
       if(event?.clipboardData){
         const data=event.clipboardData;
+        const structured=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(clipboardDataText(data,'text/html'));
+        if(structured?.kind==='image'){const t=document.createElement('template');t.innerHTML=cleanHTML(structured.html);const img=t.content.firstElementChild;if(img?.tagName==='IMG'){src=img.src;rotation=imageRotation(img);}}
         const file=[...data.items].find(x=>x.kind==='file'&&clipboardImageType.test(x.type))?.getAsFile()||[...data.files].find(f=>clipboardImageType.test(f.type));
         const source=clipboardImageSource(clipboardDataText(data,'text/html'));
-        if(file&&file.size<=IMAGE_LIMIT)src=await readImage(file);
-        else if(source&&validImage(source.src))src=source.src;
-        else {
-          const local=await localDrawing();
+        if(!src&&file&&file.size<=IMAGE_LIMIT)src=await readImage(file);
+        else if(!src&&source&&validImage(source.src))src=source.src;
+        else if(!src){
+          const local=await localDrawing(true);
           if(local&&local.payload.plain===clipboardDataText(data,'text/plain')){src=local.src;rotation=local.rotation||0;}
         }
       }else {
         // The in-app clipboard never requires permission, including iOS and
         // offline file:// pages. For external PNGs, try the system clipboard
         // when there is no saved drawing.
-        const local=await localDrawing();
+        const local=await localDrawing(true);
         src=local?.src;rotation=local?.rotation||0;
         if(!src&&navigator.clipboard?.read){
           const items=await navigator.clipboard.read();
@@ -523,8 +525,8 @@
     const key=e.key.toLowerCase();
     if(key==='z'||key==='y'){e.preventDefault();step(key==='y'||e.shiftKey?1:-1);}
     if(key==='c'){e.preventDefault();copyCanvas();}
-    // Prefer the actual native paste event, so a newly copied external
-    // image takes precedence over the previous in-app clipboard.
+    // A copy made in this notebook can be pasted even in an offline file.
+    if(key==='v'&&notebookOwnsClipboard&&cutItem?.kind==='image'){e.preventDefault();void pasteIntoCanvas();}
   });
   dialog.addEventListener('paste',e=>{if(e.target.matches('input,select'))return;e.preventDefault();pasteIntoCanvas(e);});
   dialog.addEventListener('copy',e=>{if(e.target.matches('input,select'))return;e.preventDefault();copyCanvas(e);});

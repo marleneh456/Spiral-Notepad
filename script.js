@@ -389,6 +389,7 @@ function cleanHTML(html, exported=false) {
     if (['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG'].includes(el.tagName)) { el.remove(); continue; }
     if (!allowed.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
     const href = el.getAttribute('href') || '';
+    const listStart=el.tagName==='OL'?el.getAttribute('start'):null,listValue=el.tagName==='LI'?el.getAttribute('value'):null;
     const src=el.getAttribute('src')||'', alt=el.getAttribute('alt')||'';
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
     const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
@@ -418,6 +419,8 @@ function cleanHTML(html, exported=false) {
     if (alignment) el.style.textAlign = alignment;
     if (fragment) setFragmentAlignment(el, fragment);
     if (el.tagName === 'A' && validURL(href)) el.setAttribute('href', href);
+    if(listStart!==null&&/^-?\d{1,6}$/.test(listStart))el.setAttribute('start',listStart);
+    if(listValue!==null&&/^-?\d{1,6}$/.test(listValue))el.setAttribute('value',listValue);
     if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);if(imgTop!==null&&['front','behind'].includes(imgPlacement))el.setAttribute('data-image-top',String(imgTop));if(imgTop!==null&&['front','behind'].includes(imgPlacement))for(const [name,value] of Object.entries(besideData))if(value!==null)el.setAttribute(name,String(value));if(imgPlacement!=='block')setImagePlacement(el,imgPlacement,imgOrder);if(imgRotation)setImageRotation(el,imgRotation);if(imgAlign==='free'&&imgTop!==null){if(freeX!==null)el.setAttribute('data-image-free-x',String(freeX));if(freeCell)el.setAttribute('data-image-free-cell',freeCell.join(','));}}
     if(el.tagName==='FONT'){
       const span=document.createElement('span');for(const attr of el.attributes)span.setAttribute(attr.name,attr.value);
@@ -627,7 +630,7 @@ function headerIsTarget(){return document.activeElement===heading||(holdIsCurren
 // Remember the target before a file picker or modal steals native selection.
 // The header title is preserved; artwork is inserted into its own area.
 function artworkTarget(){
-  const header=headerIsTarget()||(editorTarget==='header'&&!notes.contains(document.activeElement));
+  const header=!!globalThis.NotebookHeaderMedia?.selected()||headerIsTarget()||(editorTarget==='header'&&!notes.contains(document.activeElement));
   capture();
   return {sheet:activeSheet(),header,headerAnchorLeft:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerStart:undefined)??heading.selectionStart??0:null,headerAnchor:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerEnd:undefined)??heading.selectionEnd??(heading.value||'').length:null,range:!header&&inNotes(savedRange)?savedRange.cloneRange():null};
 }
@@ -894,7 +897,7 @@ heading.addEventListener('focus',updateTools);
 heading.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing){e.preventDefault();changeHeaderIndent(e.shiftKey);return;}const name=styleShortcut(e);if(name&&inlineStyleCommands.has(name)){e.preventDefault();headerCommand(name);}});
 notes.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name){e.preventDefault();e.stopImmediatePropagation();capture();command(name);}},true);
 notes.addEventListener('beforeinput',e=>{const name=({formatBold:'bold',formatItalic:'italic',formatUnderline:'underline',formatStrikeThrough:'strikeThrough'})[e.inputType];if(name&&e.cancelable&&!e.isComposing){e.preventDefault();capture();command(name);}},true);
-for (const b of document.querySelectorAll('.toolbox button:is([data-command],#removeFormat,#textSize,#fontFamily,#textColor,#textHighlight,#link,#table,#tableDesign,#resizeImage,#rotateImageLeft,#rotateImageRight,#applyImageRotation,#resetImageRotation,#addImage,#pasteImage,#pasteCutItem,#addDrawing,#pasteDrawing)')) b.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)e.preventDefault();});
+for (const b of document.querySelectorAll('.toolbox button:is([data-command],#removeFormat,#textSize,#fontFamily,#textColor,#textHighlight,#link,#table,#tableDesign,#resizeImage,#rotateImageLeft,#rotateImageRight,#applyImageRotation,#resetImageRotation,#addImage,#pasteImage,#pasteCutItem,#copyRichSelection,#addDrawing,#pasteDrawing)')) b.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)e.preventDefault();});
 for (const b of document.querySelectorAll('[data-command]')) b.addEventListener('click', () => command(b.dataset.command));
 $('removeFormat').addEventListener('click', () => { if(headerIsTarget()){headerCommand('removeFormat');return;} const cell=cellAt(savedRange?.startContainer)||formattingCells()[0];command('removeFormat');if(!cell)command('formatBlock','p'); });
 function openDialog(type) {
@@ -2282,7 +2285,7 @@ function rotateSelectedImage(value,relative=false){
 function selectImage(img){
   if(selectedImage)selectedImage.classList.remove('image-selected');
   selectedImage=img&&notes.contains(img)?img:null;
-  if(selectedImage)selectedImage.classList.add('image-selected');
+  if(selectedImage){globalThis.NotebookHeaderMedia?.selectAt(-1);selectedImage.classList.add('image-selected');}
   $('resizeImage').disabled=!selectedImage;
   $('imageRotationControls').hidden=!selectedImage;
   $('moveBodyArtwork').disabled=!selectedImage;
@@ -2432,10 +2435,8 @@ async function prepareClipboardImage(file,source,target){
 const spiralClipboardType='application/x-spiral-notepad-html';
 function clipboardDataText(data,type){try{return data.getData(type)||'';}catch{return '';}}
 function handleNotebookPaste(e){
-  const data=e.clipboardData||e.dataTransfer;if(!data||!e.cancelable)return;
+  const data=e.clipboardData||e.dataTransfer;if(!data||!e.cancelable||e.defaultPrevented)return;
   e.preventDefault();
-  // A long press on a selected source can also be used as a Paste
-  // destination. Use the actual pressed cell instead of the source range.
   if(preservedTouchSelection&&notes.contains(preservedTouchSelection.cell)){
     const target=preservedTouchSelection.cell;clearTableSelection();focusCell(target);
   }
@@ -2443,27 +2444,43 @@ function handleNotebookPaste(e){
   const html=clipboardDataText(data,'text/html'),text=clipboardDataText(data,'text/plain');
   const range=inNotes(savedRange)?savedRange.cloneRange():null, sheet=activeSheet();
   const payload=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(html);
-  if(payload){pasteCutPayload(payload,range);return;}
-  // Some mobile clipboard implementations preserve only plain text.
-  // A unique drawing marker can recover the exact copied image locally.
-  if(drawingClipboardMarker(text)){
-    const apply=saved=>{if(activeSheet()!==sheet)return;if(saved?.kind==='image'&&saved.plain===text)pasteCutPayload(saved,range);else {savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}};
-    if(cutItem?.plain===text)apply(cutItem);else store.readCutClipboard().then(apply,()=>apply(null));
+  if(payload){pasteCutPayload(payload,range,true);return;}
+  if(imageClipboardMarker(text)||inkClipboardMarker(text)){
+    const apply=saved=>{if(activeSheet()!==sheet)return;if(saved?.plain===text)pasteCutPayload(saved,range,true);};
+    if(cutItem?.plain===text)apply(cutItem);else store.readCutClipboard().then(apply,()=>{});
     return;
   }
-  if(matchingStructuredClipboard(cutItem,text)&&confirm('Paste the copied cells or table with its design? Choose Cancel to paste words only.')){pasteCutPayload(cutItem,range);return;}
-  else if(matchingStructuredClipboard(cutItem,text)){if(text!==emptyCellClipboardMarker){restoreSelection();document.execCommand('insertText',false,text);}return;}
-  const ordinary=ordinaryTableClipboard(html);
+  // Only use the structural fallback when the browser provided no HTML.
+  // Real HTML always takes precedence over the app's earlier clipboard.
+  const plainPaste=()=>{if(activeSheet()!==sheet)return;if(text&&text!==emptyCellClipboardMarker)pasteCutPayload({kind:'words',plain:text},range);};
+  const localFallback=saved=>{
+    if(activeSheet()!==sheet)return;
+    if(matchingStructuredClipboard(saved,text)){
+      if(confirm(saved.kind==='rich'?'Paste the matching notebook selection with its original formatting? Choose Cancel for plain text.':'Paste the copied cells or table with its design? Choose Cancel to paste words only.'))pasteCutPayload(saved,range,true);
+      else plainPaste();
+    }else plainPaste();
+  };
   const files=[...Array.from(data.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean),...Array.from(data.files||[]).filter(f=>f.type.startsWith('image/'))];
   const file=files.find(f=>clipboardImageType.test(f.type))||files[0];
-  const source=clipboardImageSource(html);
-  if(!ordinary&&(file||source)){void prepareClipboardImage(file,source,pasteImageTarget());return;}
-  const finish=()=>{if(activeSheet()!==sheet)return;if(ordinary){pasteCutPayload(ordinary,range);return;}if(text&&text!==emptyCellClipboardMarker){savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}};
-  // Across notebook windows, the original payload may be in IndexedDB.
-  if(structuredClipboardEligible&&!cutItem&&text){
-    store.readCutClipboard().then(saved=>{if(activeSheet()!==sheet)return;if(matchingStructuredClipboard(saved,text)){if(confirm('Paste the copied cells or table with its design? Choose Cancel to paste words only.'))pasteCutPayload(saved,range);else if(text!==emptyCellClipboardMarker){savedRange=range;restoreSelection();document.execCommand('insertText',false,text);}}else finish();},finish);return;
+  if(html){
+    const t=document.createElement('template');t.innerHTML=html;
+    const meaningful=t.content.cloneNode(true);
+    meaningful.querySelectorAll('script,style,meta,link').forEach(n=>n.remove());
+    const imgs=meaningful.querySelectorAll('img'),tables=meaningful.querySelectorAll('table');
+    // Image-only external clipboard uses the same upload/size dialog; a
+    // mixed selection must not discard its text or tables.
+    if(imgs.length===1&&!tables.length&&!meaningful.textContent.trim()&&(!validImage(imgs[0].getAttribute('src')||'')||file)){
+      void prepareClipboardImage(file,clipboardImageSource(html),pasteImageTarget());return;
+    }
+    const table=ordinaryTableClipboard(html);
+    if(table&&pasteCutPayload(table,range,true))return;
+    const safe=cleanHTML(html);
+    if(safe&&pasteCutPayload({kind:'rich',html:safe,plain:text},range,true))return;
   }
-  finish();
+  if(file){void prepareClipboardImage(file,null,pasteImageTarget());return;}
+  if(matchingStructuredClipboard(cutItem,text)){localFallback(cutItem);return;}
+  if(structuredClipboardEligible&&!cutItem&&text){store.readCutClipboard().then(localFallback,plainPaste);return;}
+  plainPaste();
 }
 $('pasteImage').addEventListener('click',async()=>{
   if(clipboardImagePending||imageDialog.open)return;
@@ -3205,7 +3222,9 @@ const workspace=document.querySelector('.workspace');
 workspace.inert=true;
 status.textContent='Opening notebook storage…';
 // Explicit object selection actions. Keep these separate from ordinary text selection.
-let cutItem = null, cutClipboardRevision = 0, cutWrite = Promise.resolve(), cutMemoryOnly = false;
+let cutItem = null, cutClipboardRevision = 0, cutWrite = Promise.resolve(), cutMemoryOnly = false, notebookOwnsClipboard = false;
+// Leaving the window allows an external copy to replace the system clipboard.
+window.addEventListener('blur',()=>{notebookOwnsClipboard=false;});
 const selectionActions = $('selectionActions');
 function objectSelection(){
   if(selectedImage && notes.contains(selectedImage))return {kind:'image',node:selectedImage};
@@ -3233,6 +3252,20 @@ function axisDescription(item,axis){
 }
 function isNotebookDrawing(img){return img?.tagName==='IMG'&&img.alt==='Notebook drawing'&&/^data:image\/png;base64,/i.test(img.getAttribute('src')||'');}
 function drawingClipboardMarker(text){return /^Spiral drawing \[[-a-z0-9]+\]$/i.test(text);}
+function imageClipboardMarker(text){return drawingClipboardMarker(text)||/^Spiral image \[[-a-z0-9]+\]$/i.test(text);}
+function inkClipboardMarker(text){return /^Spiral annotation \[[-a-z0-9]+\]$/i.test(text);}
+// Both browser-highlighted text and explicit blue cell selections have
+// table actions. Never confuse deleting a cell with deleting its words.
+function selectionTableCells(item){
+  if(!item||!['table','cells'].includes(item.kind)||!notes.contains(item.node))return [];
+  const cells=item.kind==='table'?[...item.node.rows].flatMap(row=>[...row.cells]):item.cells||[];
+  return [...new Set(cells)].filter(cell=>notes.contains(cell)&&cell.closest('table')===item.node);
+}
+function tableSelectionHasWords(item,explicit){
+  const range=explicit?null:editorRange();
+  if(inNotes(range)&&!range.collapsed)return !!range.toString().replace(/[\u200b\ufeff]/g,'').trim();
+  return selectionTableCells(item).some(cell=>cell.textContent.replace(/[\u200b\ufeff]/g,'').trim());
+}
 function refreshSelectionActions(){
   const explicit=objectSelection(),item=explicit||nativeTableObject(true);
   selectionActions.hidden=!item;
@@ -3245,8 +3278,14 @@ function refreshSelectionActions(){
   $('copySelection').textContent=item?.kind==='table'?'Copy table':item?.kind==='cells'?'Copy '+(desc?.noun||'cells'):drawing?'Copy drawing':'Copy image';
   $('copySelection').hidden=!!rangeSelectionAnchor;
   $('copyWordsSelection').hidden=!!rangeSelectionAnchor||!item||item.kind==='image'||(item.kind==='cells'&&item.cells.every(isBlankTableCell));
-  $('cutSelection').hidden=$('deleteSelection').hidden=!!rangeSelectionAnchor||!explicit;
-  $('deleteSelection').textContent=explicit?.kind==='cells'&&explicit.cells.every(isBlankTableCell)?'Delete cell'+(explicit.cells.length===1?'':'s'):'Delete';
+  const tableSelection=item?.kind==='cells'||item?.kind==='table';
+  $('cutSelection').hidden=!!rangeSelectionAnchor||!explicit;
+  $('deleteSelection').hidden=!!rangeSelectionAnchor||!item||(!tableSelection&&!explicit);
+  $('deleteSelection').textContent=item?.kind==='table'?'Delete table':item?.kind==='cells'?'Delete cell'+(item.cells.length===1?'':'s'):'Delete';
+  $('deleteSelection').title=tableSelection?'Remove the selected cell(s) or table, including contents':'Delete selected item';
+  const wordsButton=$('deleteWordsSelection');
+  wordsButton.hidden=!!rangeSelectionAnchor||!tableSelection;
+  wordsButton.disabled=tableSelection&&!tableSelectionHasWords(item,explicit);
 }
 function selectedWords(item){
   const range=editorRange();
@@ -3255,12 +3294,17 @@ function selectedWords(item){
 }
 function copyWords(event=null){
   const item=copyTarget(true);if(!item||item.kind==='image'||!storageReady)return false;
-  const text=selectedWords(item);if(!text)return false;
-  if(event?.clipboardData){event.clipboardData.setData('text/plain',text);}
-  else if(navigator.clipboard?.writeText){try{navigator.clipboard.writeText(text).catch(()=>{});}catch{}}
-  rememberCut({kind:'words',plain:text},'Copied');structuredClipboardEligible=false;
-  $('cutClipboardStatus').textContent='Words copied without table formatting.';
-  $('selectionActionLabel').textContent='Words copied';return true;
+  const range=editorRange();
+  let payload=null;
+  if(!objectSelection()&&inNotes(range)&&!range.collapsed)payload=richRangePayload(range);
+  else {
+    const cells=selectionTableCells(item), parts=[];
+    for(const cell of cells){const r=document.createRange();r.selectNodeContents(cell);const part=richRangePayload(r);if(part)parts.push(part);}
+    if(parts.length)payload={kind:'rich',html:parts.map(p=>p.html).join('<br>'),plain:parts.map(p=>p.plain).join('\n')};
+  }
+  if(!payload)return false;
+  if(!writeRichClipboard(payload,event))return false;
+  $('selectionActionLabel').textContent='Words copied with text formatting';return true;
 }
 function selectNotebookImage(img){
   releaseEditorHold();editorTarget='notes';clearTableSelection();closeTableMenu();selectImage(img);
@@ -3273,6 +3317,137 @@ function selectNotebookImage(img){
   }else r.selectNode(img);
   const s=window.getSelection();s.removeAllRanges();s.addRange(r);savedRange=r.cloneRange();
   refreshSelectionActions();
+}
+// Clipboard fragments are actual editable HTML, not flattened words or screenshots.
+function richRangePayload(range){
+  if(!inNotes(range)||range.collapsed)return null;
+  const box=document.createElement('div');box.append(range.cloneContents());
+  // cloneContents omits common ancestors (for example a selection inside
+  // one bold/highlight span). Reconstruct that formatting and list context.
+  let parent=range.commonAncestorContainer;
+  if(parent.nodeType!==1)parent=parent.parentElement;
+  while(parent&&parent!==notes&&!parent.matches('td,th,table,thead,tbody,tfoot,tr')){
+    const block=parent.matches('div,p,h1,h2,h3,h4,h5,h6,blockquote,li');
+    const list=parent.matches('ol,ul'),containsItem=!!box.querySelector(':scope > li');
+    const entire=range.toString()===parent.textContent&&(!parent.querySelector('img,table')||box.querySelector('img,table'));
+    let shell;
+    if(list&&!containsItem){parent=parent.parentElement;continue;}
+    if(block&&!entire&&!explicitAlignment(parent)&&!box.querySelector('div,p,ul,ol,li,table,blockquote,h1,h2,h3,h4,h5,h6')){
+      // A few highlighted letters should paste at the caret, not create a
+      // new paragraph/list item. Keep explicit styles on an inline shell.
+      shell=document.createElement('span');applyTextStyle(shell,readTextStyle(parent));
+      if(checkedFontSize(parent.dataset.fontSize)!==null)setFontSize(shell,Number(parent.dataset.fontSize));
+    }else shell=parent.cloneNode(false);
+    shell.append(...box.childNodes);box.append(shell);
+    parent=parent.parentElement;
+  }
+  // Preserve the source page/cell's inherited font when the destination
+  // has a different default. Explicit descendants still take precedence.
+  const inherited=parent&&parent!==notes?parent:notes;
+  const base=getComputedStyle(inherited);
+  const font=checkedFontFamily(base.fontFamily);
+  const size=checkedFontSize(savedFontSize(inherited));
+  const applyBase=el=>{
+    if(font&&!el.style.fontFamily&&!el.matches('table,img'))el.style.fontFamily=font;
+    if(size!==null&&!el.dataset.fontSize&&!el.style.fontSize&&!el.matches('table,img'))setFontSize(el,size);
+    if(!el.matches('table,img')){
+      if(!el.style.fontWeight&&!el.matches('b,strong,h1,h2,h3,h4,h5,h6'))el.style.fontWeight=base.fontWeight;
+      if(!el.style.fontStyle&&!el.matches('i,em'))el.style.fontStyle=base.fontStyle;
+      if(!el.style.color)el.style.color=base.color;
+      if(!el.style.textDecorationLine&&base.textDecorationLine!=='none')el.style.textDecorationLine=base.textDecorationLine;
+    }
+  };
+  for(const child of [...box.childNodes]){
+    if(child.nodeType===3){const span=document.createElement('span');child.replaceWith(span);span.append(child);applyBase(span);}
+    else if(child.nodeType===1)applyBase(child);
+  }
+  const html=cleanHTML(box.innerHTML);
+  return html?{kind:'rich',html,plain:range.toString()}:null;
+}
+function richHeaderPayload(){
+  const held=holdIsCurrent()&&editorHold.target==='header'?editorHold:null;
+  const start=held?.headerStart??heading.selectionStart,end=held?.headerEnd??heading.selectionEnd;
+  const plain=heading.value.slice(start,end);if(!plain)return null;
+  const span=document.createElement('span'),cs=getComputedStyle(heading),headerSize=checkedFontSize(savedFontSize(heading),true);
+  const headerStyle=safeHeaderStyle({'font-family':cs.fontFamily,'font-weight':cs.fontWeight,'font-style':cs.fontStyle,'text-decoration-line':cs.textDecorationLine,color:cs.color,'background-color':heading.style.backgroundColor});
+  span.textContent=plain;applyTextStyle(span,headerStyle);
+  if(headerSize!==null)setFontSize(span,Math.min(26,headerSize));
+  return {kind:'rich',html:cleanHTML(span.outerHTML),plain,headerSize,headerStyle};
+}
+function writeRichClipboard(payload,event=null){
+  if(!payload)return false;
+  const html=cutHTML(payload);
+  if(event?.clipboardData){
+    try{event.clipboardData.setData('text/plain',payload.plain||'');}catch{}
+    try{event.clipboardData.setData('text/html',html);}catch{}
+    try{event.clipboardData.setData(spiralClipboardType,html);}catch{}
+  }else if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+    try{navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([payload.plain||''],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]).catch(()=>{});}catch{}
+  }
+  rememberCut(payload,'Copied');
+  $('cutClipboardStatus').textContent='Selection copied with formatting. Paste it into the notebook.';
+  return true;
+}
+function copyRichSelection(event=null,header=false){
+  if(!storageReady||syncApplying||externalChange||deletedHere)return false;
+  return writeRichClipboard(header?richHeaderPayload():richRangePayload(editorRange()),event);
+}
+function pasteRichHeader(payload){
+  if(payload?.kind!=='rich')return false;
+  const t=document.createElement('template');t.innerHTML=cleanHTML(payload.html);
+  // The header is a single-line input, not a rich-text document. Only
+  // uniform title formatting can be represented there.
+  const plain=(payload.plain??t.content.textContent).replace(/[\r\n]+/g,' ');
+  if(!plain)return false;
+  const held=holdIsCurrent()&&editorHold.target==='header'?editorHold:null;
+  const start=held?.headerStart??heading.selectionStart,end=held?.headerEnd??heading.selectionEnd;
+  const room=Math.max(0,heading.maxLength-heading.value.length+(end-start));
+  if(!room)return false;
+  releaseEditorHold();heading.focus({preventScroll:true});heading.setRangeText(plain.slice(0,room),start,end,'end');
+  if(payload.headerStyle){restoreHeaderStyle(payload.headerStyle);if(checkedFontSize(payload.headerSize,true)!==null)setFontSize(heading,payload.headerSize);}
+  heading.dispatchEvent(new Event('input',{bubbles:true}));updateTools();return true;
+}
+function pasteRichPayload(payload,range){
+  const safe=cleanHTML(payload.html||'');if(!safe)return false;
+  savedRange=inNotes(range)?range.cloneRange():null;
+  clearTableSelection();selectImage(null);closeTableMenu();restoreSelection();
+  const sel=window.getSelection(),r=sel?.rangeCount?sel.getRangeAt(0):null;if(!inNotes(r))return false;
+  const template=document.createElement('template');template.innerHTML=safe;
+  const fragment=template.content;
+  const complex=!!fragment.querySelector('table,img,[data-text-alignment],ul,ol');
+  // Normal inline content uses native rich insertion, retaining browser undo.
+  if(!complex&&document.execCommand('insertHTML',false,safe)){capture();changed();return true;}
+  // Structural groups retain their DOM metadata verbatim. Inserting at a
+  // top-level block boundary avoids nesting a copied table inside a span,
+  // paragraph or other table. Split a normal paragraph at the actual caret.
+  const block=!!fragment.querySelector('table,ul,ol,div,p,blockquote,h1,h2,h3,h4,h5,h6,[data-text-alignment]');
+  const overlays=[...fragment.querySelectorAll('img')].filter(i=>fixedImageTop(i)!==null);
+  const startRect=r.getBoundingClientRect(),destTop=Math.max(0,startRect.top-notes.getBoundingClientRect().top);
+  const oldTop=overlays.length?Math.min(...overlays.map(fixedImageTop)):0;
+  for(const img of overlays){img.remove();const top=Math.max(0,Math.min(1000000,Math.round((startRect.height?destTop:0)+fixedImageTop(img)-oldTop)));img.dataset.imageTop=String(top);img.removeAttribute('data-image-anchor');}
+  r.deleteContents();r.collapse(true);
+  let last=fragment.lastChild;
+  if(last&&block&&r.startContainer!==notes){
+    let anchor=r.startContainer;while(anchor.parentNode&&anchor.parentNode!==notes)anchor=anchor.parentNode;
+    if(anchor.parentNode===notes){
+      // A caret in plain top-level text can be split directly.
+      if(anchor.nodeType===3){const offset=r.startContainer===anchor?r.startOffset:anchor.length;const right=anchor.splitText(offset);notes.insertBefore(fragment,right);}
+      else if(anchor.matches('div,p,h1,h2,h3,h4,h5,h6,blockquote,span')&&!anchor.querySelector('table,ul,ol')){
+        const tail=document.createRange();tail.setStart(r.startContainer,r.startOffset);tail.setEnd(anchor,anchor.childNodes.length);
+        const rest=anchor.cloneNode(false);rest.append(tail.extractContents());
+        anchor.after(fragment);
+        if(rest.textContent||rest.querySelector('br,img'))last.after(rest);
+        if(!anchor.textContent&&!anchor.querySelector('img,table,br'))anchor.remove();
+      }else anchor.after(fragment);
+    }else notes.append(fragment);
+  }else if(last)r.insertNode(fragment);
+  for(const img of overlays){
+    const placement=imagePlacement(img);setImagePlacement(img,placement,nextImageLayer(placement));notes.append(img);
+    if(besideAlignment(imageAlignment(img))){const offset=artworkTextOffset(r);if(offset!==null)img.dataset.imageAnchor=String(offset);}
+  }
+  if(last&&notes.contains(last)){r.setStartAfter(last);r.collapse(true);}
+  else if(!inNotes(r)){r.selectNodeContents(notes);r.collapse(false);}
+  sel.removeAllRanges();sel.addRange(r);capture();changed();return true;
 }
 function encodeCut(item,copy=false){
   if(item.kind==='image'||item.kind==='table')return {kind:item.kind,html:cleanHTML(item.node.outerHTML)};
@@ -3333,14 +3508,33 @@ function cutHTML(payload){
     if(payload.axis){table.dataset.spiralAxis=payload.axis;table.dataset.spiralRows=payload.axisRows;table.dataset.spiralCols=payload.axisCols;}
     for(const c of payload.cells){const el=table.rows[c.r].cells[c.c];el.dataset.spiralRow=c.r;el.dataset.spiralCol=c.c;el.dataset.spiralCellDesign='1';}
     wrapper.append(table);
-  }else wrapper.innerHTML=payload.html;
+  }else if(payload.kind==='ink'){wrapper.dataset.spiralInk=JSON.stringify(payload.ink);wrapper.textContent=payload.plain||'Annotation';}
+  else {wrapper.innerHTML=payload.html||'';if(payload.kind==='image'&&payload.headerArtwork)wrapper.dataset.spiralHeaderArtwork=JSON.stringify(payload.headerArtwork);if(payload.kind==='rich'&&payload.headerStyle){wrapper.dataset.spiralHeaderStyle=JSON.stringify(payload.headerStyle);if(payload.headerSize!=null)wrapper.dataset.spiralHeaderSize=String(payload.headerSize);}}
   return wrapper.outerHTML;
 }
 function parseCutHTML(html){
   if(!html||!html.includes('data-spiral-cut'))return null;
   const t=document.createElement('template');t.innerHTML=html;const wrapper=t.content.querySelector('[data-spiral-cut]');if(!wrapper)return null;
   const kind=wrapper.dataset.spiralCut;
-  if(kind==='image'||kind==='table')return {kind,html:cleanHTML(wrapper.innerHTML)};
+  if(kind==='image'){
+    const safe=cleanHTML(wrapper.innerHTML),fragment=document.createElement('template');fragment.innerHTML=safe;
+    const img=fragment.content.querySelector('img');if(!img)return null;
+    let headerArtwork;
+    try{
+      if(wrapper.dataset.spiralHeaderArtwork){
+        const meta=JSON.parse(wrapper.dataset.spiralHeaderArtwork);
+        const entry=sanitizeHeaderMedia([{...meta,src:img.getAttribute('src'),alt:img.getAttribute('alt')||'Header image'}])[0];
+        if(entry){const {src,alt,...artwork}=entry;headerArtwork=artwork;}
+      }
+    }catch{}
+    return {kind,html:safe,...(headerArtwork?{headerArtwork}:{})};
+  }
+  if(kind==='table')return {kind,html:cleanHTML(wrapper.innerHTML)};
+  if(kind==='rich'){
+    let headerStyle;try{if(wrapper.dataset.spiralHeaderStyle)headerStyle=safeHeaderStyle(JSON.parse(wrapper.dataset.spiralHeaderStyle));}catch{}
+    return {kind,html:cleanHTML(wrapper.innerHTML),...(headerStyle?{headerStyle,headerSize:checkedFontSize(wrapper.dataset.spiralHeaderSize,true)}:{})};
+  }
+  if(kind==='ink'){try{const ink=JSON.parse(wrapper.dataset.spiralInk);return ink?{kind,ink,plain:wrapper.textContent}:null;}catch{return null;}}
   if(kind==='cells'){
     // Also accept the old clipboard format (direct div children).
     const table=wrapper.tagName==='TABLE'?wrapper:wrapper.firstElementChild?.tagName==='TABLE'?wrapper.firstElementChild:null;
@@ -3362,17 +3556,17 @@ function parseCutHTML(html){
 // local structured clipboard, never substitute an unrelated earlier copy.
 let structuredClipboardEligible=true;
 function clipboardTextKey(text){return String(text||'').replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ').replace(/[\t\n ]+/g,' ').trim();}
-function matchingStructuredClipboard(payload,plain){return structuredClipboardEligible&&payload&&['table','cells'].includes(payload.kind)&&clipboardTextKey(plain)!==''&&clipboardTextKey(plain)===clipboardTextKey(payload.plain);}
+function matchingStructuredClipboard(payload,plain){return structuredClipboardEligible&&payload&&['table','cells','rich'].includes(payload.kind)&&clipboardTextKey(plain)!==''&&clipboardTextKey(plain)===clipboardTextKey(payload.plain);}
 function ordinaryTableClipboard(html){
   if(!html||!/<table[\s>]/i.test(html))return null;
   const t=document.createElement('template');t.innerHTML=html;
   const table=t.content.querySelector('table');if(!table||!table.rows.length)return null;
   const other=t.content.cloneNode(true);other.querySelectorAll('table,style,meta,link,script').forEach(n=>n.remove());
-  if(other.textContent.trim())return null;
+  if(other.textContent.trim()||other.querySelector('img')||t.content.querySelectorAll('table').length!==1)return null;
   return {kind:'table',html:cleanHTML(table.outerHTML)};
 }
 function rememberCut(payload,operation='Cut'){
-  cutItem=payload;structuredClipboardEligible=true;const revision=++cutClipboardRevision;cutMemoryOnly=false;
+  cutItem=payload;structuredClipboardEligible=true;notebookOwnsClipboard=true;const revision=++cutClipboardRevision;cutMemoryOnly=false;
   $('cutClipboardStatus').textContent=operation==='Copied'?(payload.axis==='row'?'Rows copied. Tap a destination cell, then paste below.':payload.axis==='column'?'Columns copied. Tap a destination cell, then paste to the right.':'Copied item is ready to paste.'):'Cut item is ready to paste.';
   if(payload.kind==='table'){
     ++clipboardRequest;copiedTableHTML=payload.html;clipboardLocalOnly=true;refreshPasteButton();
@@ -3385,18 +3579,92 @@ function rememberCut(payload,operation='Cut'){
     }catch{if(revision===cutClipboardRevision){cutMemoryOnly=true;$('cutClipboardStatus').textContent='Clipboard item is available in this window only. Paste before closing.';}}
   });
 }
-// Removing a blank cell (rather than clearing its already-empty contents)
- // shifts only the cells to its right. Preserve all other cells and their styles.
-function removeEmptySelectedCells(cells){
-  if(!confirm('Delete the selected empty '+(cells.length===1?'cell':'cells')+'? Cells to the right will shift left. A row with no remaining cells will be removed.'))return true;
-  const table=cells[0].closest('table'),r0=cells[0].parentElement.rowIndex,c0=cells[0].cellIndex;
+// A structural delete shifts the surviving cells in each affected row.
+// This is explicit button behavior; Delete/Backspace on filled cells retains
+// the existing clear-contents behavior.
+function removeSelectedTableCells(item){
+  if(!storageReady||syncApplying||externalChange||deletedHere)return false;
+  const cells=selectionTableCells(item);if(!cells.length)return false;
+  const table=item.node;
+  const tableCellCount=[...table.rows].reduce((sum,row)=>sum+row.cells.length,0);
+  const removesTable=cells.length===tableCellCount;
+  let prompt;
+  if(removesTable)prompt='Delete the selected table and all of its contents?';
+  else prompt='Delete the selected '+(cells.length===1?'cell and its contents':'cells and their contents')+'? Cells to the right will shift left. A row with no remaining cells will be removed.';
+  // Returning handled even on Cancel prevents a native Backspace from
+  // deleting the browser range or replacing the table instead.
+  if(!confirm(prompt))return true;
+  const first=[...cells].sort((a,b)=>a.parentElement.rowIndex-b.parentElement.rowIndex||a.cellIndex-b.cellIndex)[0];
+  const r0=first.parentElement.rowIndex,c0=first.cellIndex;
   const rows=new Set(cells.map(c=>c.parentElement));
   clearTableSelection();selectImage(null);
-  for(const c of cells)c.remove();
-  for(const row of rows)if(!row.cells.length)row.remove();
-  if(!table.rows.length)removeWholeTable(table);
-  else {const row=table.rows[Math.min(r0,table.rows.length-1)];focusCell(row.cells[Math.min(c0,row.cells.length-1)]);}
+  if(removesTable)removeWholeTable(table);
+  else{
+    const firstRow=table.rows[0];
+    for(const cell of cells)cell.remove();
+    for(const row of rows)if(!row.cells.length)row.remove();
+    if(!table.rows.length)removeWholeTable(table);
+    else{
+      if(firstRow!==table.rows[0])normalizeHeaders(table);
+      const row=table.rows[Math.min(r0,table.rows.length-1)];
+      focusCell(row.cells[Math.min(c0,row.cells.length-1)]);
+    }
+  }
   closeTableMenu();refreshSelectionActions();changed();return true;
+}
+function removeEmptySelectedCells(cells){
+  return removeSelectedTableCells({kind:'cells',node:cells[0]?.closest('table'),cells});
+}
+// Gather only the selected character spans, never the DOM cells, borders,
+// non-text artwork or the unselected words on either side of the highlight.
+function selectedTableTextEdits(item,explicit,range){
+  let cells=selectionTableCells(item);
+  if(!explicit&&inNotes(range)&&!range.collapsed){
+    // Native text selections crossing rows are linear, not rectangular.
+    // Include all cells the real range crosses; individual text-node
+    // boundaries below prevent deletion of any unhighlighted characters.
+    cells=[...item.node.rows].flatMap(row=>[...row.cells]).filter(cell=>range.intersectsNode(cell));
+  }
+  const edits=[];
+  for(const cell of cells){
+    const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if(cellAt(node)!==cell||!node.length)continue;
+      if(!explicit&&inNotes(range)&&!range.collapsed&&!range.intersectsNode(node))continue;
+      const start=!explicit&&range?.startContainer===node?range.startOffset:0;
+      const end=!explicit&&range?.endContainer===node?range.endOffset:node.length;
+      if(end>start)edits.push({cell,node,start,end});
+    }
+  }
+  return edits;
+}
+function deleteSelectedWords(){
+  if(!storageReady||syncApplying||externalChange||deletedHere||rangeSelectionAnchor)return false;
+  const explicit=objectSelection(),item=explicit||nativeTableObject(true);
+  if(!item||item.kind==='image')return false;
+  const range=explicit?null:editorRange()?.cloneRange();
+  if(!explicit&&(!inNotes(range)||range.collapsed))return false;
+  const edits=selectedTableTextEdits(item,explicit,range);
+  if(!edits.length)return false;
+  const first=edits[0],affected=new Set(edits.map(e=>e.cell));
+  clearTableSelection();selectImage(null);
+  for(const {node,start,end} of edits)node.deleteData(start,end-start);
+  // Restore a caret-sized placeholder only in a truly empty cell, never
+  // detach an image or discard styles/content from a surviving cell.
+  for(const cell of affected){
+    if(!cell.textContent.length&&!cell.querySelector('img,table'))cell.replaceChildren(document.createElement('br'));
+  }
+  focusCell(first.cell);
+  if(!explicit&&notes.contains(first.node)){
+    const caret=document.createRange();caret.setStart(first.node,Math.min(first.start,first.node.length));caret.collapse(true);
+    const selection=window.getSelection();selection.removeAllRanges();selection.addRange(caret);savedRange=caret.cloneRange();
+  }
+  closeTableMenu();refreshSelectionActions();changed();return true;
+}
+function deleteSelectedStructure(){
+  if(rangeSelectionAnchor)return false;
+  const item=copyTarget(true);if(!item)return false;
+  return item.kind==='image'?removeSelectionItem(item):removeSelectedTableCells(item);
 }
 function removeSelectionItem(item,removeEmpty=true){
   if(!item||!storageReady||syncApplying||externalChange||deletedHere)return false;
@@ -3429,7 +3697,7 @@ function removeSelectionItem(item,removeEmpty=true){
 const emptyCellClipboardMarker='\u2063\u200b\u2063';
 function writeSelectionClipboard(item,payload,event){
   const words=cutPlain(item);
-  const plain=isNotebookDrawing(item.node)?'Spiral drawing ['+makeSubjectId()+']':item.kind==='cells'&&item.cells.every(isBlankTableCell)&&!clipboardTextKey(words)?emptyCellClipboardMarker:words;
+  const plain=item.kind==='image'?(isNotebookDrawing(item.node)?'Spiral drawing [':'Spiral image [')+makeSubjectId()+']':item.kind==='cells'&&item.cells.every(isBlankTableCell)&&!clipboardTextKey(words)?emptyCellClipboardMarker:words;
   const html=cutHTML(payload);payload.plain=plain;
   if(event?.clipboardData){
     try{event.clipboardData.setData('text/plain',plain);}catch{}
@@ -3558,6 +3826,8 @@ for(const b of cellPasteDialog.querySelectorAll('[data-cell-paste]'))b.addEventL
 cellPasteDialog.addEventListener('cancel',e=>{e.preventDefault();finishCellPaste('cancel');});
 function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
   if(!payload||!storageReady||syncApplying||externalChange||deletedHere)return false;
+  if(payload.kind==='rich')return pasteRichPayload(payload,range);
+  if(payload.kind==='ink')return !!globalThis.NotebookPageInk?.pastePayload(payload);
   if(payload.kind==='words'){savedRange=inNotes(range)?range.cloneRange():null;clearTableSelection();selectImage(null);restoreSelection();document.execCommand('insertText',false,payload.plain||'');changed();return true;}
   if(payload.kind==='cells'){
     let cell=selectedKind!=='table'&&selectedCells.length?selectedCells[0]:(inNotes(range)?cellAt(range.startContainer):currentCell());
@@ -3604,6 +3874,9 @@ function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
     setImagePlacement(el,placement,nextImageLayer(placement));
     return placeImageAtRange(el,range);
   }
+  if(payload.kind==='image'&&preservePlacement&&fixedImageTop(el)!==null){
+    const placement=imagePlacement(el);if(placement==='front'||placement==='behind'){el.removeAttribute('data-image-top');return placeImageAtRange(el,range);}
+  }
   if(payload.kind==='image'&&imagePlacement(el)!=='block'){
     const placement=imagePlacement(el);
     if(placement==='front'||placement==='behind')setImagePlacement(el,placement,nextImageLayer(placement));
@@ -3622,36 +3895,108 @@ function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
   notes.focus({preventScroll:true});const nr=document.createRange();nr.selectNodeContents(blank);nr.collapse(true);const s=window.getSelection();s.removeAllRanges();s.addRange(nr);savedRange=nr.cloneRange();activeCell=null;
   changed();block.scrollIntoView({block:'nearest',inline:'nearest'});return true;
 }
+function pasteNotebookSelection(payload,target=artworkTarget()){
+  if(!payload||activeSheet()!==target.sheet)return false;
+  const {sheet,header,range}=target;
+  if(header&&payload.kind==='rich')return pasteRichHeader(payload);
+  if(header&&payload.kind==='words')return pasteRichHeader({kind:'rich',html:escapeHTML(payload.plain||''),plain:payload.plain||''});
+  if(header&&['table','cells'].includes(payload.kind)){$('cutClipboardStatus').textContent='Select a location in the notes to paste a table or cells.';return false;}
+  if(header&&payload.kind==='image'){
+    const ok=!!globalThis.NotebookHeaderMedia?.pastePayload(payload,sheet);
+    if(ok)$('cutClipboardStatus').textContent='Image or drawing pasted into header.';
+    return ok;
+  }
+  if(payload.kind==='image')globalThis.NotebookArtworkResize?.cancel();
+  if(inNotes(range)){savedRange=range;restoreSelection();}
+  const ok=pasteCutPayload(payload,range,true);
+  if(ok&&payload.kind==='image'&&selectedImage)globalThis.NotebookArtworkResize?.selectNotes?.(selectedImage);
+  if(ok)$('cutClipboardStatus').textContent=cellPasteDialog.open?'Choose how to add the copied cells.':'Clipboard item pasted.';
+  return ok;
+}
 $('pasteCutItem').addEventListener('click',async()=>{
-  const {sheet,range,header}=artworkTarget();
+  const target=artworkTarget();
   await cutWrite;let payload=cutItem;
   if(!cutMemoryOnly)try{payload=await store.readCutClipboard()||payload;}catch{}
-  if(activeSheet()!==sheet)return;
-  if(!payload){$('cutClipboardStatus').textContent='Copy or cut an image, table or cells first.';return;}
-  if(header&&payload.kind==='image'){if(globalThis.NotebookHeaderMedia?.pastePayload(payload,sheet))$('cutClipboardStatus').textContent='Image pasted into header.';return;}
-  if(inNotes(range)){savedRange=range;restoreSelection();}
-  if(pasteCutPayload(payload,range))$('cutClipboardStatus').textContent=cellPasteDialog.open?'Choose how to add the copied cells.':'Clipboard item pasted.';
+  if(activeSheet()!==target.sheet)return;
+  if(!payload){$('cutClipboardStatus').textContent='Copy or cut a selection first.';return;}
+  pasteNotebookSelection(payload,target);
 });
 for(const b of selectionActions.querySelectorAll('button'))b.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0&&e.pointerType==='mouse')e.preventDefault();});
 $('copySelection').addEventListener('click',()=>copySelected(null,copyTarget(true)));
 $('copyWordsSelection').addEventListener('click',()=>copyWords());
 $('cutSelection').addEventListener('click',()=>cutSelected());
-$('deleteSelection').addEventListener('click',()=>removeSelectionItem(objectSelection()));
+$('deleteSelection').addEventListener('click',deleteSelectedStructure);
+$('deleteWordsSelection').addEventListener('click',deleteSelectedWords);
 $('cancelSelection').addEventListener('click',()=>{releaseEditorHold();selectImage(null);clearTableSelection();const s=window.getSelection();if(s.rangeCount&&inNotes(s.getRangeAt(0)))s.collapseToEnd();if(inNotes(savedRange))savedRange.collapse(false);capture();});
 // Capture before the editor's regular text/indent handlers. Only explicit object
 // selections are affected, not ordinary highlighted text or a caret in a cell.
-let keyboardCopyItem=null,keyboardCopyHandled=false;
-function copyWithKeyboard(item){
-  keyboardCopyItem=item;keyboardCopyHandled=false;
+let keyboardCopyItem=null,keyboardCopyHandled=false,keyboardHeaderCopy=false;
+function clipboardObject(){
+  const explicit=objectSelection(),r=editorRange();
+  const native=window.getSelection();
+  if(explicit?.kind==='image'&&native?.rangeCount&&inNotes(native.getRangeAt(0))&&!native.isCollapsed&&native.toString().length)return nativeTableObject();
+  if(!explicit&&inNotes(r)&&!r.collapsed&&r.toString()&&cellAt(r.startContainer)&&cellAt(r.startContainer)===cellAt(r.endContainer))return null;
+  return explicit||nativeTableObject();
+}
+function copyWithKeyboard(item,header=false){
+  keyboardCopyItem=item;keyboardHeaderCopy=header;keyboardCopyHandled=false;
   try{document.execCommand('copy');}catch{}
   const handled=keyboardCopyHandled;
-  keyboardCopyItem=null;keyboardCopyHandled=false;
-  return handled||copySelected(null,item);
+  keyboardCopyItem=null;keyboardHeaderCopy=false;keyboardCopyHandled=false;
+  return handled||(header?!!globalThis.NotebookHeaderMedia?.copySelected():copySelected(null,item));
 }
+function notebookShortcutTarget(target){
+  if(!target||document.querySelector('dialog[open]')||$('pageInkToggle').getAttribute('aria-pressed')==='true')return false;
+  if(target===heading||notes.contains(target))return true;
+  if(target.matches?.('textarea,input:not([type=range]),[contenteditable=true]'))return false;
+  if(target.matches?.('select')&&!target.closest?.('.header-media-tools,.artwork-select-bar'))return false;
+  return target===document||target===document.body||target===document.documentElement||
+    !!target.closest?.('.paper,.artwork-select-bar,.header-media-tools,#selectionActions,.toolbox');
+}
+function activeHeaderClipboardTarget(target){
+  return target!==heading&&!notes.contains(target)&&notebookShortcutTarget(target)&&!!globalThis.NotebookHeaderMedia?.selected();
+}
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing||(!e.ctrlKey&&!e.metaKey)||e.altKey||!notebookShortcutTarget(e.target))return;
+  const key=e.key.toLowerCase();
+  const header=activeHeaderClipboardTarget(e.target),body=(!header&&e.target!==heading&&!notes.contains(e.target))?objectSelection():null;
+  if(key==='c'&&(header||body)){
+    // Selection may be on the paper, the artwork picker or a resize handle,
+    // not on the image itself. Use the synchronous native copy event first.
+    if(copyWithKeyboard(body,header)){e.preventDefault();e.stopImmediatePropagation();}
+    return;
+  }
+  if(key==='x'&&header){
+    if(copyWithKeyboard(null,true)&&globalThis.NotebookHeaderMedia?.cutCopied()){
+      e.preventDefault();e.stopImmediatePropagation();
+    }
+    return;
+  }
+  if(key==='x'&&body){if(cutSelected()){e.preventDefault();e.stopImmediatePropagation();}return;}
+  if(key==='v'&&!e.shiftKey&&notebookOwnsClipboard&&cutItem){
+    // The most recent copy was made here. Preserve the complete item even
+    // when clipboard permissions are blocked or the focused artwork is not
+    // editable. External copy/paste and Ctrl+Shift+V still use browser events.
+    const editableDestination=e.target===heading||notes.contains(e.target);
+    if(editableDestination||header||body){
+      const target=artworkTarget();
+      if(header)target.header=true;
+      if(body)target.header=false;
+      e.preventDefault();e.stopImmediatePropagation();pasteNotebookSelection(cutItem,target);
+    }
+  }
+},true);
+// Native paste can be dispatched to a selected artwork, a resize handle or
+// the paper instead of to a text field. Route it to the chosen area.
+document.addEventListener('paste',e=>{
+  if(e.defaultPrevented||e.target===heading||notes.contains(e.target)||!notebookShortcutTarget(e.target))return;
+  if(activeHeaderClipboardTarget(e.target)){globalThis.NotebookHeaderMedia?.handlePaste(e);return;}
+  if(objectSelection())handleNotebookPaste(e);
+},true);
 notes.addEventListener('keydown',e=>{
   const explicit=objectSelection();if(e.isComposing)return;
   const copying=(e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='c';
-  const item=explicit||(copying?nativeTableObject():null);if(!item)return;
+  const item=copying?clipboardObject():explicit;if(!item)return;
   const blank=item.kind==='cells'&&item.cells.every(isBlankTableCell);
   // Native browser copying a column can otherwise include unrelated cells
   // between its first and last selected cell. Route the keyboard command
@@ -3671,16 +4016,37 @@ notes.addEventListener('keydown',e=>{
   }
 },true);
 document.addEventListener('copy',e=>{
-  const sel=window.getSelection();const hasDifferentText=explicitTableRange&&sel?.rangeCount&&!sel.isCollapsed&&!sameSelectionRange(explicitTableRange,sel.getRangeAt(0));
-  const explicit=objectSelection();
-  const item=keyboardCopyItem||((!hasDifferentText||preservedTouchSelection||explicitTableRange&&selectedCells.length)?explicit:null)||nativeTableObject();
-  const inside=Boolean(keyboardCopyItem)||notes.contains(e.target)||selectionActions.contains(e.target)||e.target===document.body||e.target===document.documentElement||e.target===document;
-  if(inside&&((item&&copySelected(e,item))||(!item&&nativeTableObject(true)&&copyWords(e)))){
+  if(e.defaultPrevented)return;
+  const headerArtwork=keyboardHeaderCopy||activeHeaderClipboardTarget(e.target);
+  if(headerArtwork&&globalThis.NotebookHeaderMedia?.copySelected(e)){
+    if(keyboardHeaderCopy)keyboardCopyHandled=true;
+    e.preventDefault();e.stopImmediatePropagation();return;
+  }
+  const inside=Boolean(keyboardCopyItem)||notes.contains(e.target)||selectionActions.contains(e.target)||((e.target===document.body||e.target===document.documentElement||e.target===document)&&notes.contains(document.activeElement))||(notebookShortcutTarget(e.target)&&!!objectSelection()&&e.target!==heading);
+  const item=inside?(keyboardCopyItem||(!notes.contains(e.target)?objectSelection():clipboardObject())):null;
+  const header=e.target===heading;
+  if((item&&copySelected(e,item))||((inside||header)&&copyRichSelection(e,header))){
     if(keyboardCopyItem)keyboardCopyHandled=true;
     e.preventDefault();e.stopImmediatePropagation();
-  }else structuredClipboardEligible=false;
+  }else if(!globalThis.NotebookPageInk?.isSelected?.()){structuredClipboardEligible=false;notebookOwnsClipboard=false;}
 },true);
-notes.addEventListener('cut',e=>{if(objectSelection()&&cutSelected(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
+notes.addEventListener('cut',e=>{
+  if(objectSelection()&&cutSelected(e)){e.preventDefault();e.stopImmediatePropagation();return;}
+  const range=editorRange();
+  if(inNotes(range)&&!range.collapsed&&copyRichSelection(e)){
+    e.preventDefault();e.stopImmediatePropagation();savedRange=range.cloneRange();restoreSelection();document.execCommand('delete',false);capture();changed();
+  }
+},true);
+heading.addEventListener('cut',e=>{
+  if(!copyRichSelection(e,true))return;
+  e.preventDefault();heading.setRangeText('',heading.selectionStart,heading.selectionEnd,'end');heading.dispatchEvent(new Event('input',{bubbles:true}));
+});
+$('copyRichSelection').addEventListener('click',()=>{
+  if(globalThis.NotebookHeaderMedia?.selected()&&globalThis.NotebookHeaderMedia.copySelected())return;
+  const header=headerIsTarget();
+  const item=header?null:clipboardObject();
+  if(!(item?copySelected(null,item):copyRichSelection(null,header)))$('cutClipboardStatus').textContent='Select text, a table, cells, an image or a drawing first.';
+});
 notes.addEventListener('beforeinput',e=>{
   // Some touch keyboards expose the clipboard via beforeinput rather than
   // a standalone paste event. A handled paste is cancelled, so it does

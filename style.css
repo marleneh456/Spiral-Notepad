@@ -463,13 +463,14 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 /* Contextual item actions, separate from permanent text highlighter colors. */
 #selectionActions { position:fixed; z-index:95; left:calc(12px + env(safe-area-inset-left,0px)); bottom:calc(14px + env(safe-area-inset-bottom,0px)); display:flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid #c8d1d7; border-radius:9px; background:#f9fbfc; color:#263d50; box-shadow:0 3px 14px #24344938; font:600 13px/1.25 system-ui,sans-serif; max-width:calc(100vw - 28px); }
 #selectionActions button { min-height:44px; min-width:44px; padding:6px 10px; touch-action:manipulation; }
-#selectionActions #deleteSelection { color:#a34040; }
+#selectionActions #deleteSelection, #selectionActions #deleteWordsSelection { color:#a34040; }
+#selectionActions #deleteWordsSelection:disabled { opacity:.45; cursor:default; }
 #selectionActions #selectionActionLabel { padding:0 3px; }
 @media(max-width:600px){#selectionActions{bottom:calc(65px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:max-content;}}
 @media print {#selectionActions{display:none!important;}}
 
 /* Keep the selection toolbar inside narrow phone viewports. */
-#selectionActions { flex-wrap:wrap; justify-content:center; }
+#selectionActions { flex-wrap:wrap; justify-content:center; max-height:55vh; max-height:55dvh; overflow-y:auto; overscroll-behavior:contain; }
 #selectionActions[hidden] { display:none; }
 @media(max-width:420px){#selectionActions #selectionActionLabel{flex:1 0 100%;text-align:center;}#selectionActions button{min-width:44px; padding:6px 10px;}}
 

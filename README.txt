@@ -393,7 +393,7 @@ EMPTY TABLE CELL SELECTION
 - Click or tap an empty cell to select it; use Shift-click or Ctrl/Command-click to select groups, including empty cells. Drag across blank cells with a mouse to select a rectangle.
 - Copy cells preserves their existing borders, shading and text styles. Use Ctrl/Command+C or the selection toolbar, then paste normally or use Insert > Paste copied or cut item if the phone clipboard does not retain table information.
 - Type immediately in a single selected blank cell to edit it normally. Select populated cells as before.
-- Delete/Backspace or the Delete cell button removes an all-empty cell selection after confirmation. Cells to the right shift left, and completely empty rows with no cells left are removed. Filled or mixed selections retain the previous clear-contents behavior. Cut continues to clear contents instead of removing cells.
+- Delete/Backspace removes an all-empty cell selection after confirmation. Filled or mixed selections retain the previous keyboard clear-contents behavior. The Delete cell(s) button structurally removes the chosen cells after confirmation, whether filled or empty. Cut continues to clear contents instead of removing cells.
 - Automatic expansion on paste, highlighter colors, storage and device sync remain in place. Replace index.html and script.js in the same GitHub Pages repository.
 
 
@@ -607,3 +607,26 @@ The phone-only annotation sidebar uses a smaller Annotate/Done label and
 slightly smaller tool labels to prevent clipping. Safari text inflation is
 disabled for the sidebar only, and the main button retains a 44 px touch
 target. The desktop layout, paper size, and saved note fonts are unchanged.
+
+RICH SELECTION CLIPBOARD UPDATE
+- Select text in the notes and use Ctrl+C / Ctrl+V (Command+C / Command+V on Mac), or the Copy selection and Paste selection buttons in Notebook tools. The clipboard keeps supported font family and size, bold, italic, underline, strikethrough, colors, highlight, alignment, lists and links.
+- You can select a mixed range containing text, multiple tables, pictures and saved drawings. Pasted notebook content remains editable. Whole-table and row/column/cell copy actions still work. Single images retain supported size and rotation; fixed artwork is positioned at the paste destination.
+- For a direct pen annotation, choose Annotate > Select / Move, select the mark and use Copy mark / Paste mark (or Ctrl+C / Ctrl+V while annotating). Pasted marks remain editable and can be moved or resized independently.
+- Cross-page and cross-notepad use: select/copy, open the destination page or notepad, tap a destination and paste. In-app clipboard buttons use local browser storage and work even if the browser blocks access to its system clipboard. Clipboard contents do not sync to another device.
+- The header remains a single-line title with one shared text style and its existing 160-character limit, rather than supporting different styles for individual words. Copying a title to notes retains supported formatting within the note font-size range. Copying formatted body text into the header inserts its words.
+- Clipboard permissions and HTML support vary by browser. If the keyboard/long-press system paste loses formatting on a phone, use Copy selection and Paste selection inside the notepad. External webpage images must be imported or copied as supported image files; unsupported HTML is filtered for safety.
+
+HEADER ARTWORK KEYBOARD CLIPBOARD FIX
+- Click/tap any picture or saved drawing in the header, including an item behind the title, or choose it in the Header images and drawings picker or Artwork list & size. The selected artwork is now a notebook-wide keyboard target.
+- Ctrl+C (Command+C on Mac) copies that selected item. It also works on selected body artwork when the artwork selection/resize overlay has focus. Copy Selection and Copy Item buttons use the same clipboard.
+- To paste into the header, click the title or select artwork in that header, then use Ctrl+V (Command+V). To paste into the notes, click a caret or select an item in the notes and press Ctrl+V. The app-owned clipboard can paste between pages, even if the browser restricts system clipboard permissions.
+- Header-to-header copies keep their size, rotation, layer and original positioning settings. Same-position free/anchored duplicates may be shifted slightly so the new picture is visible and can be moved separately. For title-to-notes or notes-to-header artwork, size, rotation and layer are kept and placement is adapted to the destination region.
+- Normal external clipboard data still uses browser paste events. Clipboard data from outside the browser is not automatically substituted with an old notebook item. Cross-window system clipboard behavior is browser-dependent.
+- This release preserves existing formatted text, table, cell, drawing and annotation clipboard paths.
+
+
+TABLE SELECTION DELETE ACTIONS FIX
+- Selecting one or more table cells by highlighting words, dragging across cells, using keyboard/mouse selection, or choosing a cell/row/column/table in the table menu now shows Delete cell(s) (Delete table for a full-table selection) and Delete words in the selection actions toolbar.
+- Delete words removes only the highlighted characters, or all text within explicitly selected cells. Cell structure, pictures, drawings, cell backgrounds and borders are retained. Delete words stays visible but is disabled for cells with no selected text.
+- Delete cell(s) removes the selected cells and their contents after confirmation. Remaining cells in each affected row shift left; a row with no cells left is removed. Delete table removes the whole selected table after confirmation. Cancel leaves all cells unchanged.
+- Mouse and touch use the same actions; the selection toolbar wraps and scrolls to keep the controls accessible on narrow screens. Existing Ctrl+C, Ctrl+V, header artwork clipboard and other editor features remain in place.

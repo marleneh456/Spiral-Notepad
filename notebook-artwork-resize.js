@@ -64,12 +64,15 @@
   function select(key){
     clearRotation();clearMove();clearDrag();const item=items().find(i=>i.key===key&&i.img);
     chosen=item?.key||null;chosenNode=item?.region==='notes'?item.img:null;
-    if(item?.region==='header'){selectImage(null);globalThis.NotebookHeaderMedia?.selectAt(item.index);}
-    else if(item){globalThis.NotebookHeaderMedia?.selectAt(-1);clearTableSelection();selectImage(item.img);}
+    if(item?.region==='header'){selectImage(null);clearTableSelection();globalThis.NotebookHeaderMedia?.selectAt(item.index);}
+    else if(item){globalThis.NotebookHeaderMedia?.selectAt(-1);releaseEditorHold();editorTarget='notes';clearTableSelection();selectImage(item.img);}
     else {selectImage(null);globalThis.NotebookHeaderMedia?.selectAt(-1);}
     refresh();
     if(item){
       pendingTouchEditor=null;notes.blur();heading.blur();
+      // Focus a non-editable notebook surface so keyboard shortcuts target
+      // the selected artwork, including pictures behind title/text.
+      paper.tabIndex=-1;paper.focus({preventScroll:true});
       const native=window.getSelection?.();if(native&&!native.isCollapsed)native.removeAllRanges();
       width.min=item.region==='header'?'5':'1';width.value=clamp(item.size,Number(width.min),100);
       status.textContent=isFlow(item)?'Older inline artwork: resizing may shift text. Use an overlay to move it without reflow.':'Selected. Drag the highlighted artwork to move it, or drag the corner to resize.';
@@ -302,5 +305,5 @@
   document.addEventListener('pointerdown',e=>{if(active&&!paper.contains(e.target)&&!e.target.closest?.('.artwork-select-bar,.toolbox,#selectionActions,#tableMenu,dialog,.notebook-overflow-bar'))deselect();},true);
   window.addEventListener('resize',refresh,{passive:true});window.addEventListener('scroll',positionHandle,{passive:true,capture:true});
   paper.addEventListener('load',refresh,true);
-  globalThis.NotebookArtworkResize={refresh,cancel};
+  globalThis.NotebookArtworkResize={refresh,cancel,selectHeader:index=>start('header:'+index),selectNotes:img=>{const index=[...notes.querySelectorAll('img')].indexOf(img);if(index>=0)start('notes:'+index);}};
 })();
