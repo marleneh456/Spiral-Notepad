@@ -1057,9 +1057,13 @@ notes.addEventListener('beforeinput',e=>{const name=({formatBold:'bold',formatIt
 for (const b of document.querySelectorAll('.toolbox button:is([data-command],#removeFormat,#textSize,#fontFamily,#textColor,#textHighlight,#link,#table,#tableDesign,#resizeImage,#rotateImageLeft,#rotateImageRight,#applyImageRotation,#resetImageRotation,#addImage,#pasteImage,#pasteCutItem,#copyRichSelection,#addDrawing,#pasteDrawing)')) b.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)e.preventDefault();});
 for (const b of document.querySelectorAll('[data-command]')) b.addEventListener('click', () => command(b.dataset.command));
 $('removeFormat').addEventListener('click', () => { if(headerIsTarget()){headerCommand('removeFormat');return;} const cell=cellAt(savedRange?.startContainer)||formattingCells()[0];command('removeFormat');if(!cell)command('formatBlock','p'); });
-function openDialog(type) {
+let editingLink=null;
+function openDialog(type, anchor=null) {
+  editingLink=type==='link'&&anchor&&notes.contains(anchor)?{anchor,sheet:activeSheet()}:null;
   hideLinkPreview();
-  capture(); dialogType = type; $('dialogTitle').textContent = type === 'link' ? 'Insert link' : 'Insert table';
+  capture(); dialogType = type;
+  $('dialogTitle').textContent=type==='link'?(editingLink?'Edit link':'Insert link'):'Insert table';
+  $('submitInsertDialog').textContent=editingLink?'Save changes':'Insert';
   $('dialogFields').innerHTML = type === 'link' ? `
     <label>Link text<input id="linkText" type="text" required></label>
     <label>Link to<select id="linkType"><option value="web">Web address</option><option value="notepad">Notepad page</option></select></label>
@@ -1069,13 +1073,18 @@ function openDialog(type) {
   if (type === 'link') {
     holdEditorSelection();
     snapshotPage();
-    $('linkText').value = savedRange?.toString() || '';
     const tabPicker=$('linkTab'), pagePicker=$('linkPage'), typePicker=$('linkType'), textField=$('linkText'), urlField=$('linkURL');
+    const oldURL=editingLink?.anchor.getAttribute('href')||'';
+    const internalRef=parseNotebookLink(oldURL), destination=internalRef?notebookLinkTarget(oldURL):null;
+    textField.value=editingLink?editingLink.anchor.textContent:(savedRange?.toString()||'');
+    typePicker.value=internalRef?'notepad':'web';
+    urlField.value=editingLink&&!internalRef?oldURL:'';
+    tabPicker.add(new Option('Choose a tab',''));
     for(const tab of pages)tabPicker.add(new Option(pageLabel(tab),tab.id));
-    tabPicker.value=activeTabId;
+    tabPicker.value=internalRef?(pages.some(t=>t.id===internalRef.tabId)?internalRef.tabId:''):activeTabId;
     function populatePages(){
       const tab=pages.find(p=>p.id===tabPicker.value);
-      pagePicker.replaceChildren();
+      pagePicker.replaceChildren(new Option('Choose a page',''));
       if(tab){
         tab.sheets.forEach((_,i)=>pagePicker.add(new Option(sheetLinkLabel(tab,i),String(i))));
         pagePicker.value=String(tab.sheetIndex);
@@ -1085,7 +1094,7 @@ function openDialog(type) {
     function updatePlaceholder(){
       const tab=pages.find(p=>p.id===tabPicker.value);
       const index=Number(pagePicker.value);
-      textField.placeholder=typePicker.value==='notepad'&&tab?.sheets[index]?sheetLinkLabel(tab,index):'';
+      textField.placeholder=typePicker.value==='notepad'&&pagePicker.value!==''&&tab?.sheets[index]?sheetLinkLabel(tab,index):'';
     }
     function updateLinkType(){
       const internal=typePicker.value==='notepad';
@@ -1101,28 +1110,61 @@ function openDialog(type) {
     pagePicker.addEventListener('change',updatePlaceholder);
     typePicker.addEventListener('change',updateLinkType);
     urlField.addEventListener('input',()=>urlField.setCustomValidity(''));
-    populatePages();updateLinkType();
+    populatePages();
+    // A deleted destination is deliberately left unselected so editing
+    // cannot silently redirect the link to the first remaining page.
+    if(internalRef)pagePicker.value=destination?String(destination.index):'';
+    updateLinkType();
   }
   dialog.showModal();
 }
-$('link').addEventListener('click', () => openDialog('link'));
+$('link').addEventListener('click', () => {
+  const r=headerIsTarget()?null:editorRange();
+  const start=noteLink(r?.startContainer),end=noteLink(r?.endContainer);
+  openDialog('link',start&&start===end?start:null);
+});
 
-$('cancelDialog').addEventListener('click', () => { dialog.close(); restoreSelection(); });
-dialog.addEventListener('cancel', () => setTimeout(restoreSelection, 0));
+$('cancelDialog').addEventListener('click', () => { editingLink=null;dialog.close();restoreSelection(); });
+dialog.addEventListener('cancel', () => {editingLink=null;setTimeout(restoreSelection,0);});
+// Edit the actual anchor, not the browser's current caret or a replacement
+// selection. Keep its formatting and surrounding document intact.
+function updateExistingLink(anchor,text,url){
+  if(anchor.getAttribute('href')!==url)anchor.setAttribute('href',url);
+  if(anchor.textContent!==text){
+    const walker=document.createTreeWalker(anchor,NodeFilter.SHOW_TEXT),runs=[];
+    while(walker.nextNode())runs.push(walker.currentNode);
+    if(runs.length){
+      // New text inherits the first nonempty text run's existing style.
+      const first=runs.find(node=>node.data.length)||runs[0];
+      first.data=text;
+      for(const node of runs)if(node!==first)node.data='';
+    }else anchor.append(document.createTextNode(text));
+  }
+  const range=document.createRange();
+  range.setStartAfter(anchor);range.collapse(true);
+  savedRange=range;restoreSelection();changed();
+}
 $('insertForm').addEventListener('submit', e => {
   e.preventDefault();
   if (dialogType === 'link') {
     let text=$('linkText').value, url;
+    if(editingLink&&(editingLink.sheet!==activeSheet()||!notes.contains(editingLink.anchor))){
+      editingLink=null;dialog.close();alert('The linked text changed while the editor was open. Select it again to edit the link.');return;
+    }
     if($('linkType').value==='notepad'){
       const tab=pages.find(p=>p.id===$('linkTab').value), index=Number($('linkPage').value);
-      if(!tab||!Number.isInteger(index)||!tab.sheets[index])return;
+      if(!tab||$('linkPage').value===''||!Number.isInteger(index)||!tab.sheets[index])return;
       url=makeNotebookLink(tab,index);
       if(!text.trim())text=sheetLinkLabel(tab,index);
     }else{
       url=$('linkURL').value.trim();
       if(!validURL(url)){ $('linkURL').setCustomValidity('Use a URL beginning with https://, http:// or mailto:.'); $('linkURL').reportValidity(); return; }
     }
-    dialog.close(); command('insertHTML', `<a href="${escapeHTML(url)}">${escapeHTML(text)}</a>`);
+    const target=editingLink?.anchor;
+    editingLink=null;
+    dialog.close();
+    if(target)updateExistingLink(target,text,url);
+    else command('insertHTML', `<a href="${escapeHTML(url)}">${escapeHTML(text)}</a>`);
   } else {
     const rows = Number($('tableRows').value), cols = Number($('tableCols').value);
     dialog.close(); insertTable(rows, cols);
@@ -2307,6 +2349,10 @@ notes.addEventListener('keydown', e => {
 notes.addEventListener('input', hideLinkPreview);
 document.addEventListener('pointerdown', e => { if (!linkPreview.contains(e.target) && !noteLink(e.target)) hideLinkPreview(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideLinkPreview(); });
+$('editNoteLink').addEventListener('click',()=>{
+  const anchor=previewAnchor;
+  if(anchor&&notes.contains(anchor))openDialog('link',anchor);
+});
 previewURL.addEventListener('click', e => {
   if(parseNotebookLink(previewURL.getAttribute('href'))){
     e.preventDefault();followNoteLink(previewAnchor);hideLinkPreview();return;

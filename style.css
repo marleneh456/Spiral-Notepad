@@ -217,7 +217,10 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #previewURL { display:block; color:#2b6594; text-decoration:underline; overflow-wrap:anywhere; word-break:break-word; }
 #previewURL:hover { color:#163f64; }
 #previewURL:focus-visible { outline:2px solid #476e91; outline-offset:3px; }
-.link-preview-hint { margin-top:10px; color:#617282; }
+.link-preview-hint { margin-top:8px; color:#617282; }
+.link-preview-actions { display:flex; justify-content:flex-end; margin-top:8px; }
+#editNoteLink { padding:5px 12px; min-height:36px; touch-action:manipulation; }
+@media(pointer:coarse){#editNoteLink { min-height:44px; }}
 @media print { .link-preview { display:none!important; } }
 
 /* Individual notebook pages and local images. */

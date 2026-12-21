@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=list-empty-3"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=list-empty-3" defer></script><script src="script.js?v=internal-page-links-1" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=header-clipboard-2" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=header-clipboard-2" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=editable-links-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=list-empty-3" defer></script><script src="script.js?v=editable-links-1" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=header-clipboard-2" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=header-clipboard-2" defer></script><script src="device-sync.js?v=fast-restore-4" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -363,7 +363,7 @@
     <div class="dialog-actions"><button id="cancelDeleteNotepad" type="button" autofocus>Cancel</button><button class="delete-subject-confirm" id="confirmDeleteNotepad" type="submit">Delete notepad</button></div>
   </form>
 </dialog>
-<dialog id="insertDialog"><form id="insertForm" method="dialog"><h2 id="dialogTitle"></h2><div id="dialogFields"></div><div class="dialog-actions"><button type="button" id="cancelDialog">Cancel</button><button class="primary" type="submit">Insert</button></div></form></dialog>
+<dialog id="insertDialog"><form id="insertForm" method="dialog"><h2 id="dialogTitle"></h2><div id="dialogFields"></div><div class="dialog-actions"><button type="button" id="cancelDialog">Cancel</button><button class="primary" id="submitInsertDialog" type="submit">Insert</button></div></form></dialog>
 <dialog id="colorDialog" aria-labelledby="colorTitle">
   <form id="colorForm">
     <h2 id="colorTitle">Tab color</h2>
@@ -408,6 +408,7 @@
 <div id="linkPreview" class="link-preview" aria-label="Link preview" hidden>
   <a id="previewURL" target="_blank" rel="noopener noreferrer"></a>
   <div id="linkPreviewHint" class="link-preview-hint">Ctrl+Click to follow link</div>
+  <div class="link-preview-actions"><button id="editNoteLink" type="button">Edit link</button></div>
 </div>
 <dialog id="textSizeDialog" aria-labelledby="textSizeTitle">
   <form id="textSizeForm">
