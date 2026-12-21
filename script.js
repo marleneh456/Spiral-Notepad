@@ -717,8 +717,86 @@ function restoreSelection() {
   releaseEditorHold();editorTarget='notes';
   notes.focus({preventScroll:true}); const sel = window.getSelection(); const r = remembered || document.createRange();
   if (!remembered) { r.selectNodeContents(notes); r.collapse(false); }
-  sel.removeAllRanges(); sel.addRange(r);
+  sel.removeAllRanges(); sel.addRange(r); savedRange=r.cloneRange();
 }
+// A ruled background can extend far beyond the actual contenteditable DOM.
+// Clicking that unused space normally puts the browser caret at the end of
+// the last real line. Turn the tapped paper row into a real blank paragraph
+// instead, so both typing and every kind of paste have a valid insertion point.
+let paperTap=null;
+function plainBlankPaperLine(el){
+  return el?.parentElement===notes&&el.matches('div,p')&&
+    !el.textContent.replace(/[\u200b\ufeff]/g,'').trim()&&
+    !/[\r\n]/.test(el.textContent)&&el.querySelectorAll('br').length<=1&&
+    !el.querySelector('img,table,ul,ol,div,p,blockquote,[data-text-alignment]');
+}
+function focusPaperLine(line){
+  releaseEditorHold();editorTarget='notes';activeCell=null;
+  notes.focus({preventScroll:true});
+  const range=document.createRange();range.selectNodeContents(line);range.collapse(true);
+  const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
+  savedRange=range.cloneRange();updateTools();
+}
+notes.addEventListener('pointerdown',e=>{
+  paperTap=null;
+  if(!e.isPrimary||e.button!==0||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||
+     e.target.closest?.('img,table,ul,ol,a')||
+     $('pageInkToggle').getAttribute('aria-pressed')==='true')return;
+  const rect=notes.getBoundingClientRect();
+  paperTap={id:e.pointerId,sheet:activeSheet(),x:e.clientX,y:e.clientY,localY:e.clientY-rect.top,moved:false};
+});
+notes.addEventListener('pointermove',e=>{
+  if(paperTap?.id===e.pointerId&&Math.hypot(e.clientX-paperTap.x,e.clientY-paperTap.y)>7)paperTap.moved=true;
+},{passive:true});
+notes.addEventListener('pointercancel',()=>{paperTap=null;});
+notes.addEventListener('click',e=>{
+  const tap=paperTap;paperTap=null;
+  if(!tap||tap.moved||tap.sheet!==activeSheet()||e.detail>1||e.defaultPrevented||
+     !storageReady||syncApplying||externalChange||deletedHere||!notes.isContentEditable||
+     selectedCells.length||e.target.closest?.('img,table,ul,ol,a')||
+     $('pageInkToggle').getAttribute('aria-pressed')==='true')return;
+  const sel=window.getSelection();
+  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))&&!sel.isCollapsed)return;
+  const rect=notes.getBoundingClientRect();
+  const step=parseFloat(getComputedStyle(notes).lineHeight)||32;
+  // Use paper-relative coordinates rather than viewport coordinates; opening
+  // a touch keyboard or scrolling the page can move the notebook on screen.
+  const row=Math.floor(tap.localY/step);
+  if(row<0||tap.localY>=rect.height||row>1000)return;
+  // If the native caret already belongs to the clicked row, leave its exact
+  // horizontal position and any active formatting untouched.
+  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))){
+    const bounds=sel.getRangeAt(0).getBoundingClientRect();
+    if(bounds.height&&Math.floor((bounds.top+bounds.height/2-rect.top)/step)===row){capture();return;}
+  }
+  const clicked=e.target.closest?.('div,p');
+  if(plainBlankPaperLine(clicked)){focusPaperLine(clicked);return;}
+  if(e.target!==notes)return;
+  // Empty real paragraphs sometimes report the root as the hit target (e.g.
+  // when their text is centered). Prefer an existing row to adding another.
+  for(const child of notes.children){
+    if(!plainBlankPaperLine(child))continue;
+    const b=child.getBoundingClientRect();
+    if(tap.localY>=b.top-rect.top&&tap.localY<b.bottom-rect.top){focusPaperLine(child);return;}
+  }
+  // Only create rows in unoccupied paper below the content. The first new
+  // paragraph tells us the actual next flow position, including wrapped text,
+  // tables and their grid spacing, without counting absolutely positioned art.
+  // Remove the probe if the user actually clicked within existing content.
+  const created=[];
+  let line=tableBlankLine();notes.append(line);created.push(line);
+  let next=Math.round((line.getBoundingClientRect().top-rect.top)/step);
+  if(next>row){line.remove();return;}
+  while(next<row&&created.length<=1000){
+    line=tableBlankLine();notes.append(line);created.push(line);
+    const n=Math.round((line.getBoundingClientRect().top-rect.top)/step);
+    if(n<=next||n>row){created.forEach(el=>el.remove());return;}
+    next=n;
+  }
+  if(next!==row){created.forEach(el=>el.remove());return;}
+  focusPaperLine(line);layout();
+  // The actual edit/paste will save these blank paragraphs with the content.
+},false);
 // Pointer capture phase runs before the browser transfers focus. Touch taps
 // use native click activation; mouse-only formatting buttons may retain focus.
 document.addEventListener('pointerdown',e=>{
@@ -2493,11 +2571,14 @@ function handleNotebookPaste(e){
   if(preservedTouchSelection&&notes.contains(preservedTouchSelection.cell)){
     const target=preservedTouchSelection.cell;clearTableSelection();focusCell(target);
   }
-  capture();
+  // Freeze the destination before clipboard parsing, a confirmation dialog
+  // or an asynchronous read can move the browser selection.
+  const destination=editorRange();
+  const range=inNotes(destination)?destination.cloneRange():null, sheet=activeSheet();
+  if(range){savedRange=range.cloneRange();releaseEditorHold();editorTarget='notes';}
   const html=clipboardDataText(data,'text/html'),text=clipboardDataText(data,'text/plain');
-  const range=inNotes(savedRange)?savedRange.cloneRange():null, sheet=activeSheet();
   const payload=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(html);
-  if(payload){pasteCutPayload(payload,range,true);return;}
+  if(payload){if(payload.kind==='rich')payload.plain=text;pasteCutPayload(payload,range,true);return;}
   if(imageClipboardMarker(text)||inkClipboardMarker(text)){
     const apply=saved=>{if(activeSheet()!==sheet)return;if(saved?.plain===text)pasteCutPayload(saved,range,true);};
     if(cutItem?.plain===text)apply(cutItem);else store.readCutClipboard().then(apply,()=>{});
@@ -3468,8 +3549,29 @@ function pasteRichPayload(payload,range){
   const template=document.createElement('template');template.innerHTML=safe;
   const fragment=template.content;
   const complex=!!fragment.querySelector('table,img,[data-text-alignment],ul,ol');
+  // A single copied paragraph is commonly represented by a DIV/P wrapper,
+  // even when the user copied only its words. Insert that run inline rather
+  // than asking the browser to insert a new paragraph after the chosen line.
+  // Retain every sanitized text style on the wrapper and its descendants.
+  let insertionHTML=safe;
+  if(!complex&&typeof payload.plain==='string'&&payload.plain.length){
+    if(!/^\s/.test(payload.plain))while(fragment.firstChild?.nodeType===3&&!fragment.firstChild.textContent.trim())fragment.firstChild.remove();
+    if(!/\s$/.test(payload.plain))while(fragment.lastChild?.nodeType===3&&!fragment.lastChild.textContent.trim())fragment.lastChild.remove();
+    insertionHTML=template.innerHTML;
+  }
+  const significant=[...fragment.childNodes].filter(n=>n.nodeType!==3||n.textContent.trim());
+  if(!complex&&significant.length===1&&significant[0].nodeType===1){
+    const original=significant[0];
+    if(original.matches('div,p')&&!explicitAlignment(original)&&
+       !original.querySelector('div,p,blockquote,h1,h2,h3,h4,h5,h6,br')){
+      const span=document.createElement('span');
+      for(const a of original.attributes)span.setAttribute(a.name,a.value);
+      span.append(...[...original.childNodes].map(n=>n.cloneNode(true)));
+      insertionHTML=span.outerHTML;
+    }
+  }
   // Normal inline content uses native rich insertion, retaining browser undo.
-  if(!complex&&document.execCommand('insertHTML',false,safe)){capture();changed();return true;}
+  if(!complex&&document.execCommand('insertHTML',false,insertionHTML)){capture();changed();return true;}
   // Structural groups retain their DOM metadata verbatim. Inserting at a
   // top-level block boundary avoids nesting a copied table inside a span,
   // paragraph or other table. Split a normal paragraph at the actual caret.
@@ -3881,7 +3983,7 @@ function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
   if(!payload||!storageReady||syncApplying||externalChange||deletedHere)return false;
   if(payload.kind==='rich')return pasteRichPayload(payload,range);
   if(payload.kind==='ink')return !!globalThis.NotebookPageInk?.pastePayload(payload);
-  if(payload.kind==='words'){savedRange=inNotes(range)?range.cloneRange():null;clearTableSelection();selectImage(null);restoreSelection();document.execCommand('insertText',false,payload.plain||'');changed();return true;}
+  if(payload.kind==='words'){savedRange=inNotes(range)?range.cloneRange():null;clearTableSelection();selectImage(null);restoreSelection();document.execCommand('insertText',false,payload.plain||'');capture();changed();return true;}
   if(payload.kind==='cells'){
     let cell=selectedKind!=='table'&&selectedCells.length?selectedCells[0]:(inNotes(range)?cellAt(range.startContainer):currentCell());
     // If the copied group is still selected, a direct Paste duplicates it
@@ -4031,7 +4133,8 @@ document.addEventListener('keydown',e=>{
     // when clipboard permissions are blocked or the focused artwork is not
     // editable. External copy/paste and Ctrl+Shift+V still use browser events.
     const editableDestination=e.target===heading||notes.contains(e.target);
-    if(editableDestination||header||body){
+    const rememberedTextTarget=holdIsCurrent()&&editorHold.target==='notes'&&inNotes(savedRange);
+    if(editableDestination||header||body||rememberedTextTarget){
       const target=artworkTarget();
       if(header)target.header=true;
       if(body)target.header=false;
@@ -4044,7 +4147,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('paste',e=>{
   if(e.defaultPrevented||e.target===heading||notes.contains(e.target)||!notebookShortcutTarget(e.target))return;
   if(activeHeaderClipboardTarget(e.target)){globalThis.NotebookHeaderMedia?.handlePaste(e);return;}
-  if(objectSelection())handleNotebookPaste(e);
+  if(objectSelection()||(holdIsCurrent()&&editorHold.target==='notes'&&inNotes(savedRange)))handleNotebookPaste(e);
 },true);
 notes.addEventListener('keydown',e=>{
   const explicit=objectSelection();if(e.isComposing)return;
