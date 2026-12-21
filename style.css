@@ -87,6 +87,18 @@ button:focus-visible { outline: 2px solid #476e91; outline-offset: 3px; }
 #notes:empty::before { content: attr(data-placeholder); color: #949b9e; pointer-events: none; }
 #notes p, #notes div, #notes h1, #notes h2, #notes h3, #notes h4, #notes h5, #notes h6, #notes blockquote, #notes ul, #notes ol, #notes li { margin-top: 0; margin-bottom: 0; line-height: var(--row); }
 #notes h1 { font-size: 25px; } #notes h2 { font-size: 23px; } #notes h3 { font-size: 21px; } #notes h4 { font-size: 19px; } #notes h5 { font-size: 18px; } #notes h6 { font-size: 16px; }
+/* A centered/right-aligned list line moves as a unit with its native
+   marker. The marker remains a real bullet/number, and the ruled line height,
+   nested list structure, and editing behavior are unchanged. */
+#notes li[data-list-align="center"], #notes li[data-list-align="right"] {
+  width: fit-content; max-width: 100%; list-style-position: outside;
+}
+#notes li[data-list-align="center"] { margin-inline: auto; }
+#notes li[data-list-align="right"] { margin-inline-start: auto; margin-inline-end: 0; }
+/* Use the selected text's foreground for real list markers, without
+   recoloring the rest of the item or inheriting another item's override. */
+#notes li { --list-marker-color: currentColor; }
+#notes li::marker { color: var(--list-marker-color, currentColor); }
 #notes ul, #notes ol { padding-left: 28px; } #notes blockquote { margin-left: 28px; margin-right: 0; }
 #notes a { color: #2b6594; text-decoration: underline; }
 #notes table { width: 100%; table-layout: fixed; border-collapse: collapse; border-spacing: 0; margin: 0; line-height: var(--row); font-size: inherit; print-color-adjust: exact; -webkit-print-color-adjust: exact; }

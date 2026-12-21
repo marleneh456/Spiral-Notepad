@@ -123,10 +123,41 @@ async function renderPDF(root,heading,source,prepare){
       if(tag==='IMG'){if(el.complete&&el.naturalWidth)push(r,ctx=>ctx.drawImage(el,r.x,r.y,r.w,r.h),true);return;}
       if(tag==='TR'&&r.h>0)intervals.push([r.y,r.y+r.h]);
       if(tag==='LI'&&s.listStyleType!=='none'){
-        const parent=el.parentElement,idx=[...parent.children].filter(x=>x.tagName==='LI').indexOf(el)+1;
-        const label=parent.tagName==='OL'?idx+'.':s.listStyleType==='circle'?'◦':s.listStyleType==='square'?'▪':'•';
-        const fs=parseFloat(s.fontSize),box={x:r.x-fs*1.25,y:r.y+(parseFloat(s.lineHeight)-fs)/2,w:fs*1.2,h:fs};
-        push(box,ctx=>drawText(ctx,label,box.x,box.y,box.w,box.h,s,dec,null));
+        const parent=el.parentElement;
+        let number=Number(parent.getAttribute('start')||1);
+        if(parent.tagName==='OL')for(const sibling of parent.children){
+          if(sibling.tagName!=='LI')continue;
+          if(sibling.hasAttribute('value'))number=Number(sibling.getAttribute('value'));
+          if(sibling===el)break;
+          number++;
+        }
+        const label=parent.tagName==='OL'?number+'.':s.listStyleType==='circle'?'◦':s.listStyleType==='square'?'▪':'•';
+        const fs=parseFloat(s.fontSize),measure=document.createElement('canvas').getContext('2d');
+        font(measure,s);
+        const markerWidth=measure.measureText(label).width;
+        let left=r.x;
+        // Read the first own text run for the marker's foreground color.
+        // Native text may be colored by a span, link, or a parent element.
+        const walker=document.createTreeWalker(el,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+          acceptNode(n){
+            if(n.nodeType===1)return n.matches('ul,ol,table')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
+            return n.data.trim()?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
+          }
+        });
+        const first=walker.nextNode();
+        const markerStyle={
+          fontStyle:s.fontStyle,fontWeight:s.fontWeight,fontSize:s.fontSize,
+          fontFamily:s.fontFamily,color:first?getComputedStyle(first.parentElement).color:s.color
+        };
+        // Keep the marker beside the first aligned text rectangle too.
+        if(el.hasAttribute('data-list-align')&&first){
+          const range=document.createRange(),offset=first.data.search(/\S/u);
+          range.setStart(first,offset);range.setEnd(first,offset+1);
+          const firstBox=range.getBoundingClientRect();
+          if(firstBox.width)left=rect(firstBox).x;
+        }
+        const box={x:left-markerWidth-fs*.35,y:r.y+(parseFloat(s.lineHeight)-fs)/2,w:markerWidth,h:fs};
+        push(box,ctx=>drawText(ctx,label,box.x,box.y,box.w,box.h,markerStyle,dec,null));
       }
       for(const child of el.childNodes){
         if(child.nodeType===1){visit(child,dec);continue;}

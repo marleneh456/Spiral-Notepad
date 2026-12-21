@@ -630,3 +630,7 @@ TABLE SELECTION DELETE ACTIONS FIX
 - Delete words removes only the highlighted characters, or all text within explicitly selected cells. Cell structure, pictures, drawings, cell backgrounds and borders are retained. Delete words stays visible but is disabled for cells with no selected text.
 - Delete cell(s) removes the selected cells and their contents after confirmation. Remaining cells in each affected row shift left; a row with no cells left is removed. Delete table removes the whole selected table after confirmation. Cancel leaves all cells unchanged.
 - Mouse and touch use the same actions; the selection toolbar wraps and scrolls to keep the controls accessible on narrow screens. Existing Ctrl+C, Ctrl+V, header artwork clipboard and other editor features remain in place.
+
+List alignment update: Bullets and numbers follow centered and right-aligned list text. Existing aligned list items are recognized automatically, and PDF exports position the markers beside the text. Left-aligned lists retain their existing layout.
+
+List color update: List bullets and numbers automatically match the foreground color of their first visible text, including lists with mixed alignments and individually colored items. For a multicolor item, its marker uses the first text color. The marker color is recalculated from the saved text styles when a page opens, and PDF export uses the same rule.

@@ -153,6 +153,50 @@ function setFragmentAlignment(el, alignment) {
   el.style.display = 'block';
   el.style.textAlign = alignment;
 }
+// Native list markers sit just outside the list item's own box. Match that
+// box to the alignment of its first content line, including older saved
+// pages where alignment lives on a child span rather than the list item.
+// Keep the actual UL/OL/LI structure (and edit/keyboard behavior) intact.
+function refreshListAlignment(root) {
+  for (const item of root.querySelectorAll('li')) {
+    const walk = document.createTreeWalker(item, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.nodeType === 1) {
+          if (node.matches('ul,ol,table')) return NodeFilter.FILTER_REJECT;
+          if (node.matches('img,br')) return NodeFilter.FILTER_ACCEPT;
+          return NodeFilter.FILTER_SKIP;
+        }
+        return node.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      }
+    });
+    const first = walk.nextNode();
+    let alignment = '';
+    for (let el = first ? (first.nodeType === 1 ? first : first.parentElement) : item; el; el = el.parentElement) {
+      alignment = explicitAlignment(el);
+      if (alignment || el === root) break;
+    }
+    if (alignment === 'center' || alignment === 'right') {
+      if (item.dataset.listAlign !== alignment) item.dataset.listAlign = alignment;
+    } else if (item.hasAttribute('data-list-align')) item.removeAttribute('data-list-align');
+
+    // A list marker inherits the LI's color by default, not the color of
+    // selected text wrapped in a child span. Match the first visible text
+    // run so each item can have its own bullet/number color. This is a
+    // presentation-only value: recompute it on load, paste or recoloring.
+    if (root.isConnected) {
+      let text = first;
+      while (text && text.nodeType !== 3) text = walk.nextNode();
+      const source = text?.parentElement || item;
+      const color = getComputedStyle(source).color;
+      const property = '--list-marker-color';
+      if (color !== getComputedStyle(item).color) {
+        if (item.style.getPropertyValue(property) !== color) item.style.setProperty(property, color);
+      } else if (item.style.getPropertyValue(property)) {
+        item.style.removeProperty(property);
+      }
+    }
+  }
+}
 function validImage(src) { return /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src); }
 function notebookViewScale(){return window.matchMedia('(max-width:600px)').matches ? .75 : 1;}
 function savedFontSize(el){
@@ -427,6 +471,7 @@ function cleanHTML(html, exported=false) {
       span.append(...el.childNodes);el.replaceWith(span);
     }
   }
+  refreshListAlignment(template.content);
   return template.innerHTML;
 }
 // Each divider owns a separate header, rich-text document and color.
@@ -564,6 +609,7 @@ function save(revealTabs = true) {
 }
 async function flushSaves(){if(saveWorker)await saveWorker;if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
 function layout() {
+  refreshListAlignment(notes);
   refreshViewImageWidths();
   refreshHeaderHighlight();
   refreshNotesOverflow();
