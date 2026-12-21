@@ -141,6 +141,32 @@ let savedRange = null, dialogType = '';
 let editorHold = null, editorTarget = 'notes', pendingTouchEditor = null;
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function validURL(s) { return /^(https?:\/\/|mailto:)/i.test(s.trim()); }
+// Internal links are restricted to a tab and a persistent sheet identity,
+// rather than a page number that could change when earlier sheets are removed.
+function validSheetLinkId(id) { return typeof id==='string' && /^sheet-[a-zA-Z0-9-]{1,100}$/.test(id); }
+function parseNotebookLink(url) {
+  const match=/^#notepad-page\/(page-\d+)\/(sheet-[a-zA-Z0-9-]{1,100})$/.exec(url || '');
+  return match ? {tabId:match[1],sheetId:match[2]} : null;
+}
+function validNoteURL(url) { return validURL(url) || !!parseNotebookLink(url); }
+function notebookLinkTarget(url) {
+  const ref=parseNotebookLink(url); if(!ref)return null;
+  const tab=pages.find(p=>p.id===ref.tabId);
+  const index=tab?.sheets.findIndex(sh=>sh.linkId===ref.sheetId) ?? -1;
+  return index>=0 ? {tab,index,sheet:tab.sheets[index]} : null;
+}
+function sheetLinkLabel(tab,index){
+  const title=tab.sheets[index]?.heading.trim();
+  return 'Page '+(index+1)+(title?' — '+title:'');
+}
+function notebookTargetLabel(tab,index){
+  return pageLabel(tab)+' / '+sheetLinkLabel(tab,index);
+}
+function makeNotebookLink(tab,index){
+  const sheet=tab.sheets[index];
+  if(!validSheetLinkId(sheet.linkId))sheet.linkId='sheet-'+makeSubjectId();
+  return '#notepad-page/'+tab.id+'/'+sheet.linkId;
+}
 function explicitAlignment(el) {
   const value = (el.style.textAlign || el.getAttribute('align') || '').toLowerCase();
   return ['left','center','right'].includes(value) ? value : '';
@@ -469,7 +495,7 @@ function cleanHTML(html, exported=false) {
     if(cellBorders)writeCellBorders(el,cellBorders);
     if (alignment) el.style.textAlign = alignment;
     if (fragment) setFragmentAlignment(el, fragment);
-    if (el.tagName === 'A' && validURL(href)) el.setAttribute('href', href);
+    if (el.tagName === 'A' && validNoteURL(href)) el.setAttribute('href', href);
     if(listStart!==null&&/^-?\d{1,6}$/.test(listStart))el.setAttribute('start',listStart);
     if(listValue!==null&&/^-?\d{1,6}$/.test(listValue))el.setAttribute('value',listValue);
     if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);if(imgTop!==null&&['front','behind'].includes(imgPlacement))el.setAttribute('data-image-top',String(imgTop));if(imgTop!==null&&['front','behind'].includes(imgPlacement))for(const [name,value] of Object.entries(besideData))if(value!==null)el.setAttribute(name,String(value));if(imgPlacement!=='block')setImagePlacement(el,imgPlacement,imgOrder);if(imgRotation)setImageRotation(el,imgRotation);if(imgAlign==='free'&&imgTop!==null){if(freeX!==null)el.setAttribute('data-image-free-x',String(freeX));if(freeCell)el.setAttribute('data-image-free-cell',freeCell.join(','));}}
@@ -570,7 +596,7 @@ function restore() {
     for(const p of data.pages) {
       if(!p||typeof p.id!=='string'||!/^page-\d+$/.test(p.id)||seen.has(p.id))continue;
       seen.add(p.id); tabSerial=Math.max(tabSerial,Number(p.id.slice(5)));
-      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?x.html:'',...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{}),...(checkedFontFamily(x.noteFamily)?{noteFamily:checkedFontFamily(x.noteFamily)}:{}),...(Array.isArray(x.headerMedia)&&x.headerMedia.length?{headerMedia:sanitizeHeaderMedia(x.headerMedia)}:{}),...(Array.isArray(x.ink)&&x.ink.length?{ink:NotebookInk.sanitize(x.ink)}:{})}));
+      const sheets=(Array.isArray(p.sheets)&&p.sheets.length?p.sheets:[p]).filter(x=>x&&typeof x==='object').map(x=>({heading:typeof x.heading==='string'?x.heading:'',html:typeof x.html==='string'?x.html:'',...(validSheetLinkId(x.linkId)?{linkId:x.linkId}:{}),...(Object.keys(safeHeaderStyle(x.headerStyle)).length?{headerStyle:safeHeaderStyle(x.headerStyle)}:{}),...(checkedFontSize(x.headerSize,true)!==null?{headerSize:checkedFontSize(x.headerSize,true)}:{}),...(checkedFontSize(x.noteSize)!==null?{noteSize:checkedFontSize(x.noteSize)}:{}),...(checkedFontFamily(x.noteFamily)?{noteFamily:checkedFontFamily(x.noteFamily)}:{}),...(Array.isArray(x.headerMedia)&&x.headerMedia.length?{headerMedia:sanitizeHeaderMedia(x.headerMedia)}:{}),...(Array.isArray(x.ink)&&x.ink.length?{ink:NotebookInk.sanitize(x.ink)}:{})}));
       if(!sheets.length)sheets.push({heading:'',html:''});
       pages.push({id:p.id,label:typeof p.label==='string'&&p.label.trim()?p.label:'Header',color:validColor(p.color)?p.color:tabPalette[0],sheets,sheetIndex:Number.isInteger(p.sheetIndex)?Math.max(0,Math.min(sheets.length-1,p.sheetIndex)):0});
     }
@@ -1034,8 +1060,49 @@ $('removeFormat').addEventListener('click', () => { if(headerIsTarget()){headerC
 function openDialog(type) {
   hideLinkPreview();
   capture(); dialogType = type; $('dialogTitle').textContent = type === 'link' ? 'Insert link' : 'Insert table';
-  $('dialogFields').innerHTML = type === 'link' ? '<label>Link text<input id="linkText" type="text" required></label><label>Web address<input id="linkURL" type="text" placeholder="https://example.com" required></label>' : '<label>Rows (including header)<input id="tableRows" type="number" min="1" max="20" value="3" required></label><label>Columns<input id="tableCols" type="number" min="1" max="8" value="3" required></label>';
-  if (type === 'link') $('linkText').value = savedRange?.toString() || '';
+  $('dialogFields').innerHTML = type === 'link' ? `
+    <label>Link text<input id="linkText" type="text" required></label>
+    <label>Link to<select id="linkType"><option value="web">Web address</option><option value="notepad">Notepad page</option></select></label>
+    <label id="linkWebField">Web address<input id="linkURL" type="text" placeholder="https://example.com" required></label>
+    <label id="linkTabField" hidden>Select tab<select id="linkTab" disabled></select></label>
+    <label id="linkPageField" hidden>Select page<select id="linkPage" disabled></select></label>` : '<label>Rows (including header)<input id="tableRows" type="number" min="1" max="20" value="3" required></label><label>Columns<input id="tableCols" type="number" min="1" max="8" value="3" required></label>';
+  if (type === 'link') {
+    holdEditorSelection();
+    snapshotPage();
+    $('linkText').value = savedRange?.toString() || '';
+    const tabPicker=$('linkTab'), pagePicker=$('linkPage'), typePicker=$('linkType'), textField=$('linkText'), urlField=$('linkURL');
+    for(const tab of pages)tabPicker.add(new Option(pageLabel(tab),tab.id));
+    tabPicker.value=activeTabId;
+    function populatePages(){
+      const tab=pages.find(p=>p.id===tabPicker.value);
+      pagePicker.replaceChildren();
+      if(tab){
+        tab.sheets.forEach((_,i)=>pagePicker.add(new Option(sheetLinkLabel(tab,i),String(i))));
+        pagePicker.value=String(tab.sheetIndex);
+      }
+      updatePlaceholder();
+    }
+    function updatePlaceholder(){
+      const tab=pages.find(p=>p.id===tabPicker.value);
+      const index=Number(pagePicker.value);
+      textField.placeholder=typePicker.value==='notepad'&&tab?.sheets[index]?sheetLinkLabel(tab,index):'';
+    }
+    function updateLinkType(){
+      const internal=typePicker.value==='notepad';
+      $('linkWebField').hidden=internal; urlField.disabled=internal; urlField.required=!internal;
+      urlField.setCustomValidity('');
+      $('linkTabField').hidden=$('linkPageField').hidden=!internal;
+      tabPicker.disabled=pagePicker.disabled=!internal;
+      tabPicker.required=pagePicker.required=internal;
+      textField.required=!internal;
+      updatePlaceholder();
+    }
+    tabPicker.addEventListener('change',populatePages);
+    pagePicker.addEventListener('change',updatePlaceholder);
+    typePicker.addEventListener('change',updateLinkType);
+    urlField.addEventListener('input',()=>urlField.setCustomValidity(''));
+    populatePages();updateLinkType();
+  }
   dialog.showModal();
 }
 $('link').addEventListener('click', () => openDialog('link'));
@@ -1045,8 +1112,16 @@ dialog.addEventListener('cancel', () => setTimeout(restoreSelection, 0));
 $('insertForm').addEventListener('submit', e => {
   e.preventDefault();
   if (dialogType === 'link') {
-    const text = $('linkText').value, url = $('linkURL').value.trim();
-    if (!validURL(url)) { $('linkURL').setCustomValidity('Use a URL beginning with https://, http:// or mailto:.'); $('linkURL').reportValidity(); $('linkURL').addEventListener('input', () => $('linkURL').setCustomValidity(''), {once:true}); return; }
+    let text=$('linkText').value, url;
+    if($('linkType').value==='notepad'){
+      const tab=pages.find(p=>p.id===$('linkTab').value), index=Number($('linkPage').value);
+      if(!tab||!Number.isInteger(index)||!tab.sheets[index])return;
+      url=makeNotebookLink(tab,index);
+      if(!text.trim())text=sheetLinkLabel(tab,index);
+    }else{
+      url=$('linkURL').value.trim();
+      if(!validURL(url)){ $('linkURL').setCustomValidity('Use a URL beginning with https://, http:// or mailto:.'); $('linkURL').reportValidity(); return; }
+    }
     dialog.close(); command('insertHTML', `<a href="${escapeHTML(url)}">${escapeHTML(text)}</a>`);
   } else {
     const rows = Number($('tableRows').value), cols = Number($('tableCols').value);
@@ -1120,7 +1195,7 @@ function inline(n) {
   switch(n.tagName) {
     case 'IMG': {const src=n.getAttribute('src')||'';if(!validImage(src))return '';return (imageWidth(n)!==null||imageAlignment(n)||imagePlacement(n)!=='block')?cleanHTML(n.outerHTML):`![${mdEscape(n.getAttribute('alt')||'Image')}](${src})`;}
     case 'BR': return '\n'; case 'B': case 'STRONG': return wrapped(s,'**'); case 'I': case 'EM': return wrapped(s,'*'); case 'S': case 'STRIKE': case 'DEL': return wrapped(s,'~~');
-    case 'A': { const url = n.getAttribute('href') || ''; return validURL(url) ? `[${s}](${url.replace(/ /g,'%20').replace(/\(/g,'%28').replace(/\)/g,'%29')})` : s; }
+    case 'A': { const url = n.getAttribute('href') || ''; return validNoteURL(url) ? `[${s}](${url.replace(/ /g,'%20').replace(/\(/g,'%28').replace(/\)/g,'%29')})` : s; }
     default: return s;
   }
 }
@@ -1299,6 +1374,7 @@ markdownFile.addEventListener('change',async()=>{
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table')||sheet.ink?.length||sheet.headerMedia?.length);
     const targets=imported.map(({heading,html,headerSize,headerStyle,noteSize,noteFamily,ink,headerMedia})=>({heading,html,headerSize,headerStyle,noteSize,noteFamily,...(ink?.length?{ink}: {}),...(headerMedia?.length?{headerMedia}:{})}));
     const index=tab.sheetIndex+(occupied?1:0);
+    if(!occupied&&validSheetLinkId(sheet.linkId)&&targets.length)targets[0].linkId=sheet.linkId;
     tab.sheets.splice(index,occupied?0:1,...targets);tab.sheetIndex=index;loadPage(tab);
     message.textContent=description+(occupied?' Added after the current page.':'');
     const missing=imported.reduce((sum,p)=>sum+(p.missingImages||0),0);
@@ -2155,7 +2231,7 @@ const linkPreview = $('linkPreview'), previewURL = $('previewURL'), linkHint = $
 let previewAnchor = null, previewTimer = null;
 function noteLink(node) {
   const a = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('a[href]');
-  return a && notes.contains(a) && validURL(a.getAttribute('href') || '') ? a : null;
+  return a && notes.contains(a) && validNoteURL(a.getAttribute('href') || '') ? a : null;
 }
 function cancelPreviewHide() { clearTimeout(previewTimer); previewTimer = null; }
 function hideLinkPreview() {
@@ -2176,13 +2252,29 @@ function showLinkPreview(a, touch = false) {
   if (!a) return;
   cancelPreviewHide(); previewAnchor = a;
   const url = a.getAttribute('href');
-  previewURL.textContent = url; previewURL.setAttribute('href', url);
-  linkHint.textContent = touch ? 'Tap the address to follow link' : (/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘+Click to follow link' : 'Ctrl+Click to follow link');
+  const internal=!!parseNotebookLink(url), target=internal?notebookLinkTarget(url):null;
+  previewURL.textContent=internal?(target?notebookTargetLabel(target.tab,target.index):'Page no longer available'):url;
+  previewURL.setAttribute('href',url);
+  linkHint.textContent=internal&&!target?'The linked tab or page was deleted or is not in this notepad.':
+    touch?(internal?'Tap to open this page':'Tap the address to follow link'):
+    (/Mac|iPhone|iPad/.test(navigator.platform)?'⌘+Click to follow link':'Ctrl+Click to follow link');
   linkPreview.hidden = false; positionLinkPreview();
 }
 function followNoteLink(a) {
   if (!a) return;
   const url = a.getAttribute('href');
+  if(parseNotebookLink(url)){
+    const target=notebookLinkTarget(url);
+    if(!target){alert('This linked page is no longer available in this notepad.');return;}
+    if(target.tab!==activePage()||target.index!==target.tab.sheetIndex){
+      snapshotPage();
+      target.tab.sheetIndex=target.index;
+      loadPage(target.tab);
+    }
+    hideLinkPreview();
+    notebook.scrollIntoView({block:'start',inline:'nearest'});
+    return;
+  }
   if (!validURL(url)) return;
   window.open(url, '_blank', 'noopener,noreferrer');
 }
@@ -2215,7 +2307,16 @@ notes.addEventListener('keydown', e => {
 notes.addEventListener('input', hideLinkPreview);
 document.addEventListener('pointerdown', e => { if (!linkPreview.contains(e.target) && !noteLink(e.target)) hideLinkPreview(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideLinkPreview(); });
-previewURL.addEventListener('click', () => { setTimeout(hideLinkPreview, 0); });
+previewURL.addEventListener('click', e => {
+  if(parseNotebookLink(previewURL.getAttribute('href'))){
+    e.preventDefault();followNoteLink(previewAnchor);hideLinkPreview();return;
+  }
+  setTimeout(hideLinkPreview, 0);
+});
+for(const el of [notes,previewURL])el.addEventListener('auxclick',e=>{
+  const a=el===notes?noteLink(e.target):previewAnchor;
+  if(a&&parseNotebookLink(a.getAttribute('href'))){e.preventDefault();if(e.button===1){followNoteLink(a);hideLinkPreview();}}
+});
 linkPreview.addEventListener('focusin', cancelPreviewHide);
 linkPreview.addEventListener('focusout', schedulePreviewHide);
 window.addEventListener('resize', positionLinkPreview);
