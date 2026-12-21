@@ -166,7 +166,7 @@ function refreshListAlignment(root) {
           if (node.matches('img,br')) return NodeFilter.FILTER_ACCEPT;
           return NodeFilter.FILTER_SKIP;
         }
-        return node.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        return /[^\s\u200b\u200c\u200d\u2060\ufeff]/u.test(node.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       }
     });
     const first = walk.nextNode();
@@ -179,13 +179,20 @@ function refreshListAlignment(root) {
       if (item.dataset.listAlign !== alignment) item.dataset.listAlign = alignment;
     } else if (item.hasAttribute('data-list-align')) item.removeAttribute('data-list-align');
 
+    // Keep blank list lines editable and on the ruled paper, but suppress
+    // their markers and exclude them from the native list-item counter.
+    // BRs, whitespace and zero-width caret placeholders do not count as text.
+    let text = first;
+    while (text && text.nodeType !== 3) text = walk.nextNode();
+    if (!text) {
+      if (!item.hasAttribute('data-list-empty')) item.dataset.listEmpty = 'true';
+    } else if (item.hasAttribute('data-list-empty')) item.removeAttribute('data-list-empty');
+
     // A list marker inherits the LI's color by default, not the color of
     // selected text wrapped in a child span. Match the first visible text
     // run so each item can have its own bullet/number color. This is a
     // presentation-only value: recompute it on load, paste or recoloring.
     if (root.isConnected) {
-      let text = first;
-      while (text && text.nodeType !== 3) text = walk.nextNode();
       const source = text?.parentElement || item;
       const color = getComputedStyle(source).color;
       const property = '--list-marker-color';

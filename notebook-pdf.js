@@ -122,11 +122,17 @@ async function renderPDF(root,heading,source,prepare){
       if(visibleColor(s.backgroundColor))for(const box of el.getClientRects()){const b=rect(box);push(b,ctx=>{ctx.fillStyle=s.backgroundColor;ctx.fillRect(b.x,b.y,b.w,b.h);});}
       if(tag==='IMG'){if(el.complete&&el.naturalWidth)push(r,ctx=>ctx.drawImage(el,r.x,r.y,r.w,r.h),true);return;}
       if(tag==='TR'&&r.h>0)intervals.push([r.y,r.y+r.h]);
-      if(tag==='LI'&&s.listStyleType!=='none'){
+      if(tag==='LI'&&s.listStyleType!=='none'&&!el.hasAttribute('data-list-empty')){
         const parent=el.parentElement;
         let number=Number(parent.getAttribute('start')||1);
         if(parent.tagName==='OL')for(const sibling of parent.children){
           if(sibling.tagName!=='LI')continue;
+          if(sibling.hasAttribute('data-list-empty')){
+            // Empty rows do not advance numbering; honor an explicit
+            // imported ordinal reset if the blank row has a value attribute.
+            if(sibling.hasAttribute('value'))number=Number(sibling.getAttribute('value'))+1;
+            continue;
+          }
           if(sibling.hasAttribute('value'))number=Number(sibling.getAttribute('value'));
           if(sibling===el)break;
           number++;
@@ -141,7 +147,7 @@ async function renderPDF(root,heading,source,prepare){
         const walker=document.createTreeWalker(el,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
           acceptNode(n){
             if(n.nodeType===1)return n.matches('ul,ol,table')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
-            return n.data.trim()?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
+            return /[^\s\u200b\u200c\u200d\u2060\ufeff]/u.test(n.data)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
           }
         });
         const first=walker.nextNode();
@@ -151,7 +157,7 @@ async function renderPDF(root,heading,source,prepare){
         };
         // Keep the marker beside the first aligned text rectangle too.
         if(el.hasAttribute('data-list-align')&&first){
-          const range=document.createRange(),offset=first.data.search(/\S/u);
+          const range=document.createRange(),offset=first.data.search(/[^\s\u200b\u200c\u200d\u2060\ufeff]/u);
           range.setStart(first,offset);range.setEnd(first,offset+1);
           const firstBox=range.getBoundingClientRect();
           if(firstBox.width)left=rect(firstBox).x;

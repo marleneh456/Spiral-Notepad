@@ -99,6 +99,15 @@ button:focus-visible { outline: 2px solid #476e91; outline-offset: 3px; }
    recoloring the rest of the item or inheriting another item's override. */
 #notes li { --list-marker-color: currentColor; }
 #notes li::marker { color: var(--list-marker-color, currentColor); }
+/* Blank list items keep a full editable line, but consume no number.
+   Override the implicit list-item increment without changing the UL/OL DOM. */
+#notes li[data-list-empty] {
+  list-style-type: none;
+  counter-increment: list-item 0;
+  width: auto;
+  min-height: var(--row);
+}
+#notes li[data-list-empty]::marker { content: ""; }
 #notes ul, #notes ol { padding-left: 28px; } #notes blockquote { margin-left: 28px; margin-right: 0; }
 #notes a { color: #2b6594; text-decoration: underline; }
 #notes table { width: 100%; table-layout: fixed; border-collapse: collapse; border-spacing: 0; margin: 0; line-height: var(--row); font-size: inherit; print-color-adjust: exact; -webkit-print-color-adjust: exact; }

@@ -634,3 +634,5 @@ TABLE SELECTION DELETE ACTIONS FIX
 List alignment update: Bullets and numbers follow centered and right-aligned list text. Existing aligned list items are recognized automatically, and PDF exports position the markers beside the text. Left-aligned lists retain their existing layout.
 
 List color update: List bullets and numbers automatically match the foreground color of their first visible text, including lists with mixed alignments and individually colored items. For a multicolor item, its marker uses the first text color. The marker color is recalculated from the saved text styles when a page opens, and PDF export uses the same rule.
+
+Empty list update: Blank list lines stay editable, but their bullet or number is hidden and they do not use a number. The marker returns automatically when text is entered. Spaces, line breaks and invisible caret placeholders count as empty. PDF exports use the same numbering rule.
