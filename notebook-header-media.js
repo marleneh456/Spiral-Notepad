@@ -283,5 +283,5 @@
   root.addEventListener('paste',e=>{if(e.target!==heading)pasteEvent(e);});
   function renderAfterMove(index=-1){selected=index;render();}
   globalThis.NotebookHeaderMedia={load,clear,add,replace,pastePayload,pasteButton,handlePaste:pasteEvent,copySelected:copy,cutCopied,fitSides,reserveMobileTitleSpace,renderAfterMove,selectAt:select,resizeAt,rotateAt,removeAt,selected:()=>list()[selected],drawing};
-  bootReady.then(()=>{load();layout();});
+  bootReady.then(()=>{load();scheduleViewRefresh({layout:true,header:true,checkTables:true});});
 })();

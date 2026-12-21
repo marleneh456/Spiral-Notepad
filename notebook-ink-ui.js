@@ -200,10 +200,23 @@
   }
   function refresh(){
     if(frame)return;
+    // Empty, inactive annotation layers do not need to rebuild their SVG
+    // and all controls when the user types ordinary notes.
+    if(!active&&!marks().length&&!paperRegion.projected.length&&!paperRegion.permanent.childElementCount&&!paperRegion.preview.childElementCount&&paperRegion.svg.style.width==='0px'){
+      if(toggle.disabled!==!canEdit())controls();
+      return;
+    }
     frame=requestAnimationFrame(()=>{frame=0;if(!gesture)render();});
   }
   function load(){
-    if(sheet!==activeSheet()){sheet=activeSheet();setActive(false);}
+    if(sheet!==activeSheet()){
+      sheet=activeSheet();gesture=null;selected=null;active=false;
+      paperRegion.projected=[];paperRegion.permanent.replaceChildren();paperRegion.preview.replaceChildren();
+      paperRegion.svg.style.width='0px';paperRegion.svg.style.height='0px';
+      drawSelection();showStatus('');controls();
+    }
+    // The new page's geometry is ready on the next frame. No synchronous
+    // annotation projection is needed in the tab click handler.
     refresh();
   }
   function clearPage(){

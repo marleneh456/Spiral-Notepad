@@ -16,6 +16,25 @@ let deletedHere = false;
 const store = window.notebookStorage;
 let storageReady=false, pendingSave=null, saveWorker=null, syncApplying=false;
 let storageFailure=null;
+// Keep native keystrokes light: save after a short pause, with a bounded
+// deadline even during continuous typing. Explicit edits can still flush now.
+const AUTO_SAVE_DELAY=300,AUTO_SAVE_MAX=1200;
+let autoSaveTimer=0,autoSaveStarted=0,autoSaveQueued=false,lastNavigationTouch=0;
+let observedSheet=null,notesHTMLDirty=true;
+const safeSheetCache=new WeakMap();
+const noteContentObserver=typeof MutationObserver==='function'?new MutationObserver(()=>{notesHTMLDirty=true;}):null;
+// Only text/structure mutations: view-only classes and styles change during
+// layout. Every explicit formatting/artwork command also marks HTML dirty.
+noteContentObserver?.observe(notes,{subtree:true,childList:true,characterData:true});
+function markPageHTMLDirty(){notesHTMLDirty=true;}
+function drainContentMutations(){if(noteContentObserver?.takeRecords().length)notesHTMLDirty=true;}
+function resetContentTracking(sheet){
+  noteContentObserver?.takeRecords();observedSheet=sheet;notesHTMLDirty=false;
+}
+function safeSheetHTML(sheet){
+  if(safeSheetCache.get(sheet)===sheet.html)return sheet.html;
+  const html=cleanHTML(sheet.html);safeSheetCache.set(sheet,html);sheet.html=html;return html;
+}
 function isDeleted(id=subjectId){try{return store.get(deletedPrefix+id)!==null;}catch{return false;}}
 function makeSubjectId(){return globalThis.crypto?.randomUUID?.() || ('subject-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));}
 function markDeletedElsewhere(){
@@ -32,8 +51,9 @@ function openRemainingSubject(){
   location.reload();
 }
 function browserStatus(label, message) {
-  document.title = `${subjectName} · ${label} | Spiral Notepad`;
-  status.textContent = message;
+  const title=`${subjectName} · ${label} | Spiral Notepad`;
+  if(document.title!==title)document.title=title;
+  if(status.textContent!==message)status.textContent=message;
   unsavedSubject = label !== 'Saved' && label !== 'Updated elsewhere';
 }
 function updateSubjectField(){ $('subjectName').value = subjectName; }
@@ -135,7 +155,14 @@ function configureSubjects(){
     }
     refreshSubjectList();
   });
-  window.addEventListener('beforeunload',e=>{if(unsavedSubject&&!deletedHere){e.preventDefault();e.returnValue='';}});
+  // Do not leave a debounced edit behind when the browser is backgrounded.
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&autoSaveQueued)save(false,false);});
+  window.addEventListener('pagehide',()=>{if(autoSaveQueued)save(false,false);});
+  window.addEventListener('blur',()=>{if(autoSaveQueued)save(false,false);});
+  window.addEventListener('beforeunload',e=>{
+    if(autoSaveQueued)save(false,false);
+    if(unsavedSubject&&!deletedHere){e.preventDefault();e.returnValue='';}
+  });
 }
 let savedRange = null, dialogType = '';
 let editorHold = null, editorTarget = 'notes', pendingTouchEditor = null;
@@ -526,7 +553,12 @@ function pageLabel(page) {
   return page.sheets[page.sheetIndex]?.heading.trim() || page.label;
 }
 function activeSheet(){const tab=activePage();return tab?.sheets[tab.sheetIndex];}
-function refreshPageNavigation(){const tab=activePage();if(!tab)return;const i=tab.sheetIndex,n=tab.sheets.length;$('pageIndicator').textContent=`Page ${i+1} of ${n}`;$('prevPage').disabled=i===0;$('nextPage').disabled=i===n-1;$('deletePage').disabled=n===1;}
+function refreshPageNavigation(){
+  const tab=activePage();if(!tab)return;const i=tab.sheetIndex,n=tab.sheets.length,label=`Page ${i+1} of ${n}`;
+  if($('pageIndicator').textContent!==label)$('pageIndicator').textContent=label;
+  for(const [id,disabled] of [['prevPage',i===0],['nextPage',i===n-1],['deletePage',n===1]])
+    if($(id).disabled!==disabled)$(id).disabled=disabled;
+}
 function movePage(i){const tab=activePage();if(!tab||i<0||i>=tab.sheets.length||i===tab.sheetIndex)return;snapshotPage();tab.sheetIndex=i;loadPage(tab);}
 function renderTabs(reveal = true) {
   cancelTabGesture();
@@ -539,23 +571,44 @@ function renderTabs(reveal = true) {
   refreshTabs(reveal);
 }
 function refreshTabs(reveal = true) {
+  let metricsChanged=false;
   for(const page of pages) {
     const b=$('tab-'+page.id); if(!b)continue;
-    const label=pageLabel(page), active=page.id===activeTabId;
-    b.textContent=label; b.title=label; b.setAttribute('aria-selected',String(active)); b.tabIndex=active?0:-1;
-    b.style.setProperty('--tab-color',page.color); b.style.setProperty('--tab-ink',inkFor(page.color));
+    const label=pageLabel(page),active=page.id===activeTabId,selected=String(active);
+    // Replacing every button's text nodes on each save forces a new strip
+    // layout and can interrupt phone swipes. Only touch changed properties.
+    if(b.textContent!==label){b.textContent=label;b.title=label;metricsChanged=true;}
+    if(b.getAttribute('aria-selected')!==selected){b.setAttribute('aria-selected',selected);b.tabIndex=active?0:-1;metricsChanged=true;}
+    if(b.style.getPropertyValue('--tab-color')!==page.color){
+      b.style.setProperty('--tab-color',page.color);b.style.setProperty('--tab-ink',inkFor(page.color));
+    }
   }
-  const page=activePage(); if(!page)return;
-  $('notebookPanel').setAttribute('aria-labelledby','tab-'+page.id);
-  $('tabColorPreview').style.backgroundColor=page.color;
-  $('deleteTab').disabled=pages.length===1; refreshPageNavigation();
-  const list=$('notebookTabs'), b=$('tab-'+page.id);
-  if(b && reveal && !tabGesture && !tabMomentumFrame && !tabBarGesture){const outer=list.getBoundingClientRect(), inner=b.getBoundingClientRect(); if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;}
-  syncTabScrollbar();
+  const page=activePage();if(!page)return;
+  const panel=$('notebookPanel'),label='tab-'+page.id;
+  if(panel.getAttribute('aria-labelledby')!==label)panel.setAttribute('aria-labelledby',label);
+  if($('tabColorPreview').dataset.currentColor!==page.color){
+    $('tabColorPreview').dataset.currentColor=page.color;$('tabColorPreview').style.backgroundColor=page.color;
+  }
+  if($('deleteTab').disabled!==(pages.length===1))$('deleteTab').disabled=pages.length===1;
+  refreshPageNavigation();
+  const list=$('notebookTabs'),b=$('tab-'+page.id);
+  if(metricsChanged&&b&&reveal&&!tabGesture&&!tabMomentumFrame&&!tabBarGesture){
+    const outer=list.getBoundingClientRect(),inner=b.getBoundingClientRect();
+    if(inner.left<outer.left)list.scrollLeft+=inner.left-outer.left;
+    else if(inner.right>outer.right)list.scrollLeft+=inner.right-outer.right;
+  }
+  if(metricsChanged)syncTabScrollbar();
 }
 function snapshotPage() {
   const sheet=activeSheet(); if(!sheet)return;
-  sheet.heading=heading.value; sheet.html=cleanHTML(notes.innerHTML);
+  sheet.heading=heading.value;
+  drainContentMutations();
+  // Fast path for revisiting a clean page or saving only the header, ink,
+  // or active-tab metadata. Unsanitized restored data is never trusted.
+  if(notesHTMLDirty||observedSheet!==sheet||!noteContentObserver){
+    sheet.html=cleanHTML(notes.innerHTML);safeSheetCache.set(sheet,sheet.html);
+    resetContentTracking(sheet);
+  }
   const headerFormat=safeHeaderStyle(readTextStyle(heading));
   if(Object.keys(headerFormat).length)sheet.headerStyle=headerFormat;else delete sheet.headerStyle;
   const hs=checkedFontSize(heading.dataset.fontSize,true), ns=checkedFontSize(notes.dataset.fontSize);
@@ -564,6 +617,7 @@ function snapshotPage() {
   const family=checkedFontFamily(notes.style.fontFamily);if(family)sheet.noteFamily=family;else delete sheet.noteFamily;
 }
 function loadPage(page,saveOnLoad=true) {
+  cancelScheduledView();lastNavigationTouch=Date.now();
   globalThis.NotebookArtworkMove?.cancel();
   globalThis.NotebookArtworkResize?.cancel();
   hideLinkPreview();
@@ -571,15 +625,22 @@ function loadPage(page,saveOnLoad=true) {
   selectImage(null);
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
-  activeTabId=page.id; const sheet=activeSheet(); headingViewport.scrollLeft=0; notesViewport.scrollLeft=0; heading.value=sheet.heading; restoreHeaderStyle(sheet.headerStyle); notes.innerHTML=cleanHTML(sheet.html);
+  activeTabId=page.id;const sheet=activeSheet();headingViewport.scrollLeft=0;notesViewport.scrollLeft=0;
+  heading.value=sheet.heading;restoreHeaderStyle(sheet.headerStyle);notes.innerHTML=safeSheetHTML(sheet);
+  resetContentTracking(sheet);
   setFontFamily(notes,sheet.noteFamily);
   for(const [el,value,isHeader] of [[heading,sheet.headerSize,true],[notes,sheet.noteSize,false]]){
     clearFontSize(el);const size=checkedFontSize(value,isHeader);if(size!==null)setFontSize(el,size);
   }
   for(const b of document.querySelectorAll('[data-command][aria-pressed]'))b.setAttribute('aria-pressed',String(b.dataset.command==='justifyLeft'));
   globalThis.NotebookHeaderMedia?.load();
+  refreshTabs();
+  // Let the browser display the new sheet promptly. If multiple tabs are
+  // clicked rapidly, only the final page needs a full visual reflow.
+  scheduleViewRefresh({layout:true,count:true,paint:true,tools:true,header:true,checkTables:true});
+  // Schedule the annotation projection after the new table/image layout.
   globalThis.NotebookPageInk?.load();
-  refreshTabs(); changed(saveOnLoad);
+  if(saveOnLoad)queueAutoSave();
 }
 function switchTab(id) {
   const page=pages.find(p=>p.id===id); if(!page||id===activeTabId)return;
@@ -618,9 +679,26 @@ function restore() {
 function currentState(){
  return {version:13,pages:pages.map(p=>({...p,sheets:p.sheets.map(sh=>({...sh, ...(sh.headerStyle?{headerStyle:{...sh.headerStyle}}:{})}))})),activeTabId,tabSerial,subjectName};
 }
-function save(revealTabs = true) {
+function clearQueuedAutoSave(){
+  clearTimeout(autoSaveTimer);autoSaveTimer=0;autoSaveStarted=0;autoSaveQueued=false;
+}
+function queueAutoSave(){
+  if(!storageReady||syncApplying||deletedHere)return;
+  if(isDeleted()){unsavedSubject=true;markDeletedElsewhere();return;}
+  if(externalChange){browserStatus('Unsaved','Could not save safely — this notepad changed in another window. Download unsaved pages, then reload.');return;}
+  if(!autoSaveQueued){autoSaveStarted=Date.now();autoSaveQueued=true;}
+  // Unsaved state is visible immediately; the actual database transaction is
+  // coalesced. A running older transaction must not clear this status.
+  browserStatus('Saving','Saving on this device…');
+  clearTimeout(autoSaveTimer);
+  const remaining=Math.max(0,AUTO_SAVE_MAX-(Date.now()-autoSaveStarted));
+  autoSaveTimer=setTimeout(()=>save(false,false),Math.min(AUTO_SAVE_DELAY,remaining));
+}
+function save(revealTabs = true, refreshVisual = true) {
+  clearQueuedAutoSave();
   if(!storageReady||syncApplying||deletedHere)return Promise.resolve();
-  refreshHeaderHighlight();snapshotPage();refreshTabs(revealTabs !== false);
+  if(refreshVisual)scheduleViewRefresh({header:true});
+  snapshotPage();refreshTabs(revealTabs !== false);
   const payload=currentState(),same=lastPayload&&sameNotebookValue(payload,lastPayload);
   if(isDeleted()){if(!same)unsavedSubject=true;markDeletedElsewhere();return Promise.resolve();}
   if(externalChange){browserStatus(same?'Updated elsewhere':'Unsaved','Could not save safely — this notepad changed in another window. Download unsaved pages, then reload.');return Promise.resolve();}
@@ -635,39 +713,47 @@ function save(revealTabs = true) {
         try{lastStoredRaw=await store.write(storageKey,raw,lastStoredRaw,deletedPrefix+subjectId);lastPayload=next;storageFailure=null;}
         catch(err){storageFailure=err;pendingSave=null;if(/changed|deleted/.test(err.message||''))externalChange=true;browserStatus('Unsaved','Could not save locally — '+(externalChange?'notepad changed in another window.':'browser storage is full or unavailable.')+' Download your pages before closing.');return;}
       }
-      browserStatus('Saved','Saved on this device');
+      if(!autoSaveQueued)browserStatus('Saved','Saved on this device');
     })().finally(()=>{saveWorker=null;});
   }
   return saveWorker;
 }
-async function flushSaves(){if(saveWorker)await saveWorker;if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
-function layout() {
+async function drainScheduledWrites(){
+  // Sync, backup, and other explicit boundaries must include every queued
+  // keystroke, including anything entered while an older save was in flight.
+  while(autoSaveQueued||saveWorker){if(autoSaveQueued)await save(false,false);else await saveWorker;}
+}
+async function flushSaves(){await drainScheduledWrites();if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
+function layout({header=true,checkTables=true}={}) {
   refreshListAlignment(notes);
   refreshViewImageWidths();
-  refreshHeaderHighlight();
-  refreshNotesOverflow();
+  if(header)refreshHeaderHighlight();
+  refreshNotesOverflow(checkTables);
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
   for(const img of notes.querySelectorAll('img')){const wrapper=img.parentElement;if(wrapper!==notes&&wrapper.tagName==='DIV'&&wrapper.childNodes.length===1){const h=imageRotation(img)?img.offsetHeight:img.getBoundingClientRect().height;const pad=imagePlacement(img)==='block'?Math.max(0,Math.ceil(h/step)*step-h):0;if(Math.abs(parseFloat(wrapper.style.paddingBottom||'0')-pad)>.1)wrapper.style.paddingBottom=pad+'px';}}
 
-  // Tables have variable-height rows and collapsed borders. Snap the next
-  // text line to the paper grid, without changing any row or border sizes.
-  // Reset all offsets first, then measure in document order so multiple
-  // tables never accumulate stale spacing after an edit or resize.
-  const tables = [...notes.querySelectorAll('table')].filter(t => !t.parentElement.closest('table'));
-  for (const table of tables) table.style.marginBottom = '0px';
-  const origin = notes.getBoundingClientRect().top;
-  for (const table of tables) {
-    const bottom = table.getBoundingClientRect().bottom - origin;
-    const remainder = ((bottom % step) + step) % step;
-    const gap = remainder < 0.02 || step - remainder < 0.02 ? 0 : step - remainder;
-    table.style.marginBottom = gap + 'px';
+  // A table's own bottom margin is outside its bounding rectangle.
+  // Measure in document order, updating each margin only if it changed;
+  // resetting every margin first forces multiple expensive reflows.
+  const tables=[...notes.querySelectorAll('table')].filter(t=>!t.parentElement.closest('table'));
+  if(tables.length){
+    const origin=notes.getBoundingClientRect().top;
+    for(const table of tables){
+      const bottom=table.getBoundingClientRect().bottom-origin;
+      const remainder=((bottom%step)+step)%step;
+      const gap=remainder<.02||step-remainder<.02?0:step-remainder;
+      if(!table.style.marginBottom||Math.abs((parseFloat(table.style.marginBottom)||0)-gap)>.02)table.style.marginBottom=gap+'px';
+    }
   }
 
   // Give absolute images at the end of a page enough room to remain visible.
-  notes.style.minHeight='';
-  const noteRect=notes.getBoundingClientRect();
-  const endOfInk=Math.max(noteRect.bottom,...[...notes.querySelectorAll('img[data-image-layout]')].filter(img=>fixedImageTop(img)===null&&['front','behind'].includes(imagePlacement(img))).map(img=>img.getBoundingClientRect().bottom));
-  if(endOfInk>noteRect.bottom+1)notes.style.minHeight=Math.ceil(endOfInk-noteRect.top)+'px';
+  if(notes.style.minHeight)notes.style.minHeight='';
+  const absoluteImages=[...notes.querySelectorAll('img[data-image-layout]')].filter(img=>fixedImageTop(img)===null&&['front','behind'].includes(imagePlacement(img)));
+  if(absoluteImages.length){
+    const noteRect=notes.getBoundingClientRect();
+    const endOfInk=Math.max(noteRect.bottom,...absoluteImages.map(img=>img.getBoundingClientRect().bottom));
+    if(endOfInk>noteRect.bottom+1)notes.style.minHeight=Math.ceil(endOfInk-noteRect.top)+'px';
+  }
   refreshBesideArtwork();
   globalThis.NotebookArtworkMove?.refresh();
   refreshArtworkRotations();
@@ -682,14 +768,58 @@ function layout() {
     const ring = document.createElement('span'); ring.className = 'ring'; ring.style.top = `${12 + binding.childElementCount * step}px`; binding.appendChild(ring);
   }
 }
+function updateWordCount(){
+  const n=notes.innerText.trim().match(/\S+/gu)?.length||0,label=`${n} ${n===1?'word':'words'}`;
+  if(count.textContent!==label)count.textContent=label;
+}
+// Coalesce duplicate input/selection/resize/image-load events into a single
+// visual refresh. During continuous typing the costly full-page geometry is
+// limited to one pass about every 90 ms; native text remains immediate.
+const VIEW_INTERVAL=90;
+let viewFrame=0,viewTimer=0,viewFlags={},lastViewLayout=0;
+function cancelScheduledView(){
+  if(viewFrame)cancelAnimationFrame(viewFrame);
+  if(viewTimer)clearTimeout(viewTimer);
+  viewFrame=0;viewTimer=0;viewFlags={};
+}
+function runScheduledView(){
+  viewFrame=0;viewTimer=0;const flags=viewFlags;viewFlags={};
+  if(flags.paint)for(const table of notes.querySelectorAll('table'))paintTable(table);
+  if(flags.layout){
+    layout({header:!!flags.header,checkTables:!!flags.checkTables});
+    lastViewLayout=performance.now();
+  }else if(flags.header)refreshHeaderHighlight();
+  if(flags.headerEnd&&heading.selectionEnd===heading.value.length&&headingViewport.scrollWidth>headingViewport.clientWidth)
+    headingViewport.scrollLeft=headingViewport.scrollWidth;
+  if(flags.count)updateWordCount();
+  if(flags.tools)updateTools();
+}
+function scheduleViewRefresh(flags={layout:true,header:true,checkTables:true}){
+  for(const [key,value] of Object.entries(flags))if(key!=='typing'&&value)viewFlags[key]=true;
+  if(viewFrame)return;
+  if(viewTimer){if(flags.typing||!flags.layout)return;clearTimeout(viewTimer);viewTimer=0;}
+  const delay=flags.typing?Math.max(0,VIEW_INTERVAL-(performance.now()-lastViewLayout)):0;
+  const frame=()=>{viewTimer=0;viewFrame=requestAnimationFrame(runScheduledView);};
+  if(delay>1)viewTimer=setTimeout(frame,delay);else frame();
+}
 function changed(saveContent=true) {
-  for(const table of notes.querySelectorAll('table')) paintTable(table);
-  const n = notes.innerText.trim().match(/\S+/gu)?.length || 0;
-  count.textContent = `${n} ${n === 1 ? 'word' : 'words'}`; layout(); if(saveContent!==false)save(); updateTools();
+  cancelScheduledView();markPageHTMLDirty();
+  for(const table of notes.querySelectorAll('table'))paintTable(table);
+  layout();lastViewLayout=performance.now();updateWordCount();
+  if(saveContent!==false)save(true,false);
+  updateTools();
+}
+function onNotesInput(event){
+  markPageHTMLDirty();
+  const simple=/^(insertText|insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward|deleteWordBackward|deleteWordForward)$/.test(event.inputType||'');
+  const inTable=!!cellAt(window.getSelection()?.anchorNode);
+  scheduleViewRefresh({layout:true,count:true,paint:!simple||inTable&&event.inputType.startsWith('delete'),tools:true,checkTables:!simple||inTable,typing:true});
+  queueAutoSave();
 }
 // Artwork-only edits do not touch table themes, margins, text, line spacing,
 // or the ruled-paper background. The existing data is merely saved.
 function artworkChanged(){
+  markPageHTMLDirty();
   refreshViewImageWidths();
   refreshBesideArtwork();
   globalThis.NotebookArtworkMove?.refresh();
@@ -1042,14 +1172,19 @@ function command(name, value = null) {
   }
   document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value); capture(); changed();
 }
-document.addEventListener('selectionchange', () => { capture(); updateTools(); });
-notes.addEventListener('input', changed);
+document.addEventListener('selectionchange',()=>{capture();scheduleViewRefresh({tools:true,typing:true});});
+notes.addEventListener('input',onNotesInput);
 document.addEventListener('paste',e=>{
   const target=e.target,active=document.activeElement;
   if(notes.contains(target)||((target===document||target===document.body||target===document.documentElement)&&notes.contains(active)))handleNotebookPaste(e);
 },true);
 notes.addEventListener('drop', e => { e.preventDefault(); const text = e.dataTransfer.getData('text/plain'); if (text) { const range = document.caretRangeFromPoint?.(e.clientX,e.clientY); if (inNotes(range)) { savedRange = range; command('insertText',text); } } });
-heading.addEventListener('input', () => { save(); if(heading.selectionEnd===heading.value.length && headingViewport.scrollWidth>headingViewport.clientWidth) headingViewport.scrollLeft=headingViewport.scrollWidth; });
+heading.addEventListener('input',()=>{
+  // The tab caption follows the title immediately without reserializing the
+  // notes body (which may contain several megabytes of embedded artwork).
+  const sheet=activeSheet();if(sheet)sheet.heading=heading.value;
+  refreshTabs();scheduleViewRefresh({header:true,headerEnd:true,tools:true,typing:true});queueAutoSave();
+});
 heading.addEventListener('focus',updateTools);
 heading.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing){e.preventDefault();changeHeaderIndent(e.shiftKey);return;}const name=styleShortcut(e);if(name&&inlineStyleCommands.has(name)){e.preventDefault();headerCommand(name);}});
 notes.addEventListener('keydown',e=>{const name=styleShortcut(e);if(name){e.preventDefault();e.stopImmediatePropagation();capture();command(name);}},true);
@@ -1421,7 +1556,7 @@ markdownFile.addEventListener('change',async()=>{
     message.textContent=description+(occupied?' Added after the current page.':'');
     const missing=imported.reduce((sum,p)=>sum+(p.missingImages||0),0);
     if(missing)message.textContent+=' '+missing+' image(s) exceeded the import limit.';
-    if(saveWorker)await saveWorker;
+    await drainScheduledWrites();
     if(unsavedSubject)message.textContent+=' Could not save locally. Download the page before closing.';
   }catch(err){console.error(err);message.textContent='Unable to open this file. '+(err.message||'')+' Your existing notes were not replaced.';}
   finally{if(pdf)try{await pdf.destroy();}catch{} uploadMarkdown.disabled=false;markdownFile.value='';}
@@ -1515,7 +1650,9 @@ function exportMarkdownPage() {
 $('download').addEventListener('click', async () => {
   const button=$('download'),message=$('importMessage');button.disabled=true;message.hidden=false;message.textContent='Creating PDF…';
   try{
-    const tab=activePage();snapshotPage();
+    const tab=activePage();cancelScheduledView();
+    for(const table of notes.querySelectorAll('table'))paintTable(table);
+    layout();updateWordCount();snapshotPage();
     const source={format:'spiral-notepad-pdf-1',page:{...activeSheet()}};
     const name=heading.value.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').replace(/[. ]+$/g,'').slice(0,80);
     const suffix=tab.sheets.length>1?'-page-'+(tab.sheetIndex+1):'';
@@ -2384,8 +2521,9 @@ function refreshPageImagePicker(){
     imagePickerKey=key;picker.replaceChildren(new Option('Choose image or drawing',''));
     labels.forEach((label,i)=>picker.add(new Option(label,String(i))));
   }
-  picker.value=selectedImage&&images.includes(selectedImage)?String(images.indexOf(selectedImage)):'';
-  picker.disabled=!images.length;
+  const value=selectedImage&&images.includes(selectedImage)?String(images.indexOf(selectedImage)):'';
+  if(picker.value!==value)picker.value=value;
+  if(picker.disabled!==!images.length)picker.disabled=!images.length;
 }
 $('pageImageSelect').addEventListener('change',e=>{
   if(e.target.value==='')return;
@@ -2842,10 +2980,10 @@ $('imageSizeForm').addEventListener('submit',async e=>{
     $('imageSizeError').textContent='Unable to measure the paper. Try again.';$('imageSizeError').hidden=false;return;
   }
   imageDialog.close();
-  if(saveWorker)await saveWorker;
+  await drainScheduledWrites();
   if(unsavedSubject)alert('The image was inserted, but browser storage is full or unavailable. Download this page before closing the notebook.');
 });
-notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'){updateViewImageWidth(e.target);if(fixedImageTop(e.target)===null)layout();else {globalThis.NotebookArtworkMove?.refresh();fitRotatedArtwork(e.target,notes);}}},true);
+notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'){updateViewImageWidth(e.target);if(fixedImageTop(e.target)===null)scheduleViewRefresh({layout:true,checkTables:true});else {globalThis.NotebookArtworkMove?.refresh();fitRotatedArtwork(e.target,notes);}}},true);
 
 // Table design metadata is intentionally restricted to known presets, flags and
 // hex colors, rather than allowing arbitrary imported CSS or attributes.
@@ -3393,15 +3531,18 @@ for(const [view,bar,strip] of [[headingViewport,headingScroll,headingScrollStrip
   bar.addEventListener('pointerdown',()=>holdEditorSelection());
   bar.addEventListener('focus',()=>holdEditorSelection());
 }
-function refreshNotesOverflow(){
+function refreshNotesOverflow(checkTables=true){
   const cs=getComputedStyle(notes);
   const available=Math.max(0,notesViewport.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight));
   notesViewport.style.setProperty('--notebook-content-width',`${available}px`);
   notes.style.setProperty('--artwork-left-margin',cs.paddingLeft);notes.style.setProperty('--artwork-right-margin',cs.paddingRight);
-  // Keep existing desktop column geometry unless a complete word cannot fit.
-  for(const t of notes.querySelectorAll('table'))t.classList.remove('needs-horizontal-room');
-  for(const t of notes.querySelectorAll('table')){
-    if(getComputedStyle(t).tableLayout==='fixed'&&[...t.querySelectorAll('td,th')].some(c=>c.scrollWidth>c.clientWidth+1))t.classList.add('needs-horizontal-room');
+  // A body-text keystroke outside tables does not change fixed column
+  // widths. Recheck cells on table edits, structural changes, or a resize.
+  if(checkTables){
+    const tables=[...notes.querySelectorAll('table')];
+    for(const t of tables)t.classList.remove('needs-horizontal-room');
+    const overflow=tables.filter(t=>getComputedStyle(t).tableLayout==='fixed'&&[...t.querySelectorAll('td,th')].some(c=>c.scrollWidth>c.clientWidth+1));
+    for(const t of overflow)t.classList.add('needs-horizontal-room');
   }
 }
 function refreshHeaderHighlight(){
@@ -3547,8 +3688,12 @@ function tableSelectionHasWords(item,explicit){
   if(inNotes(range)&&!range.collapsed)return !!range.toString().replace(/[\u200b\ufeff]/g,'').trim();
   return selectionTableCells(item).some(cell=>cell.textContent.replace(/[\u200b\ufeff]/g,'').trim());
 }
+let selectionActionsEmpty=false;
 function refreshSelectionActions(){
   const explicit=objectSelection(),item=explicit||nativeTableObject(true);
+  const empty=!item&&!rangeSelectionAnchor;
+  if(empty&&selectionActionsEmpty)return;
+  selectionActionsEmpty=empty;
   selectionActions.hidden=!item;
   const drawing=item?.kind==='image'&&isNotebookDrawing(item.node);
   $('editDrawing').disabled=!drawing;
@@ -4368,8 +4513,8 @@ notes.addEventListener('beforeinput',e=>{
   if(e.inputType==='deleteByCut'?cutSelected():['deleteContentBackward','deleteContentForward'].includes(e.inputType)&&removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
 },true);
 // Once normal text editing resumes, old object selection must not delete it.
-notes.addEventListener('input',()=>selectImage(null));
-notes.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.target.tagName!=='IMG')selectImage(null);},true);
+notes.addEventListener('input',()=>{if(selectedImage)selectImage(null);});
+notes.addEventListener('pointerdown',e=>{if(selectedImage&&e.pointerType==='mouse'&&e.target.tagName!=='IMG')selectImage(null);},true);
 document.addEventListener('selectionchange',()=>{
   if(holdIsCurrent()){refreshRememberedHighlight();return;}
   const s=window.getSelection();if(s?.rangeCount&&sameSelectionRange(explicitTableRange,s.getRangeAt(0)))return;
@@ -4391,7 +4536,12 @@ document.addEventListener('selectionchange',()=>{
 });
 
 const bootReady=(async()=>{
-  try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();configureSubjects();window.addEventListener('resize',layout);if(window.ResizeObserver)new ResizeObserver(layout).observe(notebook);if(document.fonts)document.fonts.ready.then(layout);workspace.inert=false;}
+  try{await store.init();storageReady=true;if(isDeleted()){openRemainingSubject();return;}restore();configureSubjects();
+    const resizeView=()=>scheduleViewRefresh({layout:true,header:true,checkTables:true});
+    window.addEventListener('resize',resizeView);
+    if(window.ResizeObserver)new ResizeObserver(resizeView).observe(notebook);
+    if(document.fonts)document.fonts.ready.then(resizeView);
+    workspace.inert=false;}
   catch(err){storageFailure=err;status.textContent='Could not open notebook storage. Your previous data has not been intentionally removed. Reload or check browser storage permissions.';console.error(err);workspace.inert=false;heading.disabled=true;notes.contentEditable='false';document.querySelectorAll('.toolbox button,.page-navigation button').forEach(b=>b.disabled=true);}
 })();
 
@@ -4418,7 +4568,7 @@ window.syncAdapter={
  },
  async capture({allowUnsaved=false}={}){
    await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');
-   if(allowUnsaved){if(saveWorker)await saveWorker;}else await flushSaves();
+   if(allowUnsaved)await drainScheduledWrites();else await flushSaves();
    let unsavedState=null;
    if(allowUnsaved&&unsavedSubject&&!deletedHere){snapshotPage();unsavedState=currentState();}
    const before=await store.refresh();
@@ -4435,12 +4585,12 @@ window.syncAdapter={
    parsedSyncRecords=records;cachedSyncSnapshot={before,data:{entries}};return {...cachedSyncSnapshot,unsavedState};
  },
  async unchanged(s){
-   if(s.unsavedState){if(saveWorker)await saveWorker;snapshotPage();if(!sameNotebookValue(s.unsavedState,currentState()))return false;}
+   if(s.unsavedState){await drainScheduledWrites();snapshotPage();if(!sameNotebookValue(s.unsavedState,currentState()))return false;}
    else await flushSaves();
    return sameStoredEntries(s.before,await store.refresh());
  },
  async backupSnapshot(){
-   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');if(saveWorker)await saveWorker;
+   await bootReady;if(!storageReady)throw Error('Notebook storage is unavailable.');await drainScheduledWrites();
    const entries={};for(const [k,raw] of await store.refresh()){if(k.startsWith(deletedPrefix))entries[k]='1';else{const {updatedAt,...v}=raw;entries[k]=v;}}
    if(unsavedSubject&&!deletedHere){snapshotPage();entries[storageKey]=currentState();delete entries[deletedPrefix+subjectId];}
    return {entries};
@@ -4456,7 +4606,7 @@ window.syncAdapter={
    }
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
- interacting(){return !!tabGesture||composingNotes||Date.now()-lastEditorTouch<3000||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog');},
+ interacting(){return !!tabGesture||composingNotes||Date.now()-lastEditorTouch<3000||Date.now()-lastNavigationTouch<1000||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog');},
  async apply(data,expected,{preserveNavigation=false,progress=()=>{}}={}){
    this.validate(data);await bootReady;
    if(!await this.unchanged(expected))throw Error('Notebook changed during download. Try again.');

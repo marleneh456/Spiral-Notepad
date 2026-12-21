@@ -229,7 +229,7 @@ function blocked(){return pointer.size>0||a.interacting?.();}
 function markConflict(m,h,message){setConflict({sha:m?.sha||null,hash:h});status(message+' Download a backup on each device, then choose which version to keep.');}
 async function sync(mode='auto'){
  if(!conn||busy)return;
- if(mode==='auto'&&(!$('auto').checked||document.hidden||conflict||pointer.size||Date.now()<retryAt))return;
+ if(mode==='auto'&&(!$('auto').checked||document.hidden||conflict||blocked()||Date.now()<retryAt))return;
  if(!navigator.onLine){status('Offline — local editing remains available.');return;}
  setBusy(true);status('Checking shared data…');
  try{
