@@ -258,7 +258,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 .image-size-preview img { display:block; max-width:100%; max-height:100%; object-fit:contain; height:auto; }
 .image-details { color:#647482; font-size:12px; line-height:1.45; margin:9px 0 13px; }
 .image-size-label { display:block; font-size:13px; font-weight:600; margin-bottom:5px; }
-#imageSizeSelect, #customImageWidth { width:100%; min-height:42px; border:1px solid #c6cfd5; border-radius:7px; background:#fff; color:#344454; font:inherit; padding:8px; }
+#imageSizeSelect, #customImageWidth, #imageLineNumber { width:100%; min-height:42px; border:1px solid #c6cfd5; border-radius:7px; background:#fff; color:#344454; font:inherit; padding:8px; }
 .custom-image-width { display:grid; gap:5px; font-size:13px; margin-top:12px; }
 #imageCompression button { margin-top:8px; min-height:36px; }
 #imageSizeError { color:#a34040; font-size:13px; }

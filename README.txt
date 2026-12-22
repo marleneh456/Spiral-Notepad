@@ -1,3 +1,13 @@
+EXACT IMAGE LINE
+================
+Click or tap the desired ruled line, then Add image or Paste image.
+Choose Left, Center or Right. The Insert on notebook line field shows
+the selected line (starting at 1) and lets you change it before inserting.
+An aligned image starts on that line, including within a wrapped paragraph;
+existing text below the image moves down when the image grows.
+Next to text still uses the selected words/caret, without a line override.
+Blank paper lines are created only as needed. Header media remains separate.
+
 IMAGE ALIGNMENT AND TEXT REFLOW
 ================================
 Choose Add image, select Left, Center or Right under Image alignment,
