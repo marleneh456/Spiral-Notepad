@@ -137,9 +137,9 @@ async function renderPDF(root,heading,source,prepare){
           if(sibling===el)break;
           number++;
         }
-        const label=parent.tagName==='OL'?number+'.':s.listStyleType==='circle'?'◦':s.listStyleType==='square'?'▪':'•';
+        const label=el.dataset.checklist==='checked'?'☑':el.dataset.checklist==='unchecked'?'☐':parent.tagName==='OL'?number+'.':s.listStyleType==='circle'?'◦':s.listStyleType==='square'?'▪':'•';
         const fs=parseFloat(s.fontSize),measure=document.createElement('canvas').getContext('2d');
-        font(measure,s);
+        font(measure,el.dataset.checklist?{fontStyle:'normal',fontWeight:'400',fontSize:s.fontSize,fontFamily:'Arial, sans-serif'}:s);
         const markerWidth=measure.measureText(label).width;
         let left=r.x;
         // Read the first own text run for the marker's foreground color.
@@ -152,8 +152,8 @@ async function renderPDF(root,heading,source,prepare){
         });
         const first=walker.nextNode();
         const markerStyle={
-          fontStyle:s.fontStyle,fontWeight:s.fontWeight,fontSize:s.fontSize,
-          fontFamily:s.fontFamily,color:first?getComputedStyle(first.parentElement).color:s.color
+          fontStyle:el.dataset.checklist?'normal':s.fontStyle,fontWeight:el.dataset.checklist?'400':s.fontWeight,fontSize:s.fontSize,
+          fontFamily:el.dataset.checklist?'Arial, sans-serif':s.fontFamily,color:first?getComputedStyle(first.parentElement).color:s.color
         };
         // Keep the marker beside the first aligned text rectangle too.
         if(el.hasAttribute('data-list-align')&&first){

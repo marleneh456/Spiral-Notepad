@@ -212,6 +212,7 @@ function setFragmentAlignment(el, alignment) {
 // Keep the actual UL/OL/LI structure (and edit/keyboard behavior) intact.
 function refreshListAlignment(root) {
   for (const item of root.querySelectorAll('li')) {
+    if(item.hasAttribute('data-checklist')&&item.parentElement?.tagName!=='UL')item.removeAttribute('data-checklist');
     const walk = document.createTreeWalker(item, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (node.nodeType === 1) {
@@ -494,6 +495,7 @@ function cleanHTML(html, exported=false) {
     if (!allowed.has(el.tagName)) { el.replaceWith(...el.childNodes); continue; }
     const href = el.getAttribute('href') || '';
     const listStart=el.tagName==='OL'?el.getAttribute('start'):null,listValue=el.tagName==='LI'?el.getAttribute('value'):null;
+    const checklist=el.tagName==='LI'&&el.parentElement?.tagName==='UL'&&['checked','unchecked'].includes(el.dataset.checklist)?el.dataset.checklist:null;
     const src=el.getAttribute('src')||'', alt=el.getAttribute('alt')||'';
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
     const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
@@ -525,6 +527,7 @@ function cleanHTML(html, exported=false) {
     if (el.tagName === 'A' && validNoteURL(href)) el.setAttribute('href', href);
     if(listStart!==null&&/^-?\d{1,6}$/.test(listStart))el.setAttribute('start',listStart);
     if(listValue!==null&&/^-?\d{1,6}$/.test(listValue))el.setAttribute('value',listValue);
+    if(checklist)el.dataset.checklist=checklist;
     if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);if(imgTop!==null&&['front','behind'].includes(imgPlacement))el.setAttribute('data-image-top',String(imgTop));if(imgTop!==null&&['front','behind'].includes(imgPlacement))for(const [name,value] of Object.entries(besideData))if(value!==null)el.setAttribute(name,String(value));if(imgPlacement!=='block')setImagePlacement(el,imgPlacement,imgOrder);if(imgRotation)setImageRotation(el,imgRotation);if(imgAlign==='free'&&imgTop!==null){if(freeX!==null)el.setAttribute('data-image-free-x',String(freeX));if(freeCell)el.setAttribute('data-image-free-cell',freeCell.join(','));}}
     if(el.tagName==='FONT'){
       const span=document.createElement('span');for(const attr of el.attributes)span.setAttribute(attr.name,attr.value);
@@ -1121,14 +1124,124 @@ function applyInlineStyle(name,ctx){
   const result=document.createRange();result.setStart(results[0],0);result.setEnd(results.at(-1),results.at(-1).childNodes.length);
   restoreFormattingSelection(ctx,result);changed();return true;
 }
+const listCommands=new Set(['insertUnorderedList','insertOrderedList','insertChecklist']);
+function itemsInListSelection(range,details=null){
+  if(!inNotes(range))return [];
+  const containing=node=>(node.nodeType===1?node:node.parentElement)?.closest('li');
+  if(range.collapsed){const item=containing(range.startContainer);return item&&notes.contains(item)?[item]:[];}
+  // Use own content, not intersecting ancestor list items, for nested lists.
+  const items=new Set();
+  const walker=document.createTreeWalker(range.commonAncestorContainer,NodeFilter.SHOW_TEXT);
+  // The common ancestor can itself be the selected text node.
+  if(range.commonAncestorContainer.nodeType===3){
+    const item=containing(range.commonAncestorContainer);
+    if(!item&&details)details.plain=true;
+    return item?[item]:[];
+  }
+  while(walker.nextNode()){
+    const node=walker.currentNode;
+    if(!node.length||!range.intersectsNode(node))continue;
+    const start=node===range.startContainer?range.startOffset:0,end=node===range.endContainer?range.endOffset:node.length;
+    if(end>start){const item=containing(node);if(item)items.add(item);else if(details&&node.data.slice(start,end).trim())details.plain=true;}
+  }
+  for(const item of range.commonAncestorContainer.querySelectorAll?.('li[data-list-empty]')||[]){
+    if(item.dataset.listEmpty&&range.intersectsNode(item)&&!item.querySelector('ul,ol'))items.add(item);
+  }
+  if(!items.size){const item=containing(range.startContainer);if(item)items.add(item);}
+  return [...items];
+}
+function applyListCommand(name){
+  const sel=window.getSelection(),range=sel?.rangeCount?sel.getRangeAt(0):null;
+  if(!inNotes(range))return;
+  const details={plain:false},before=itemsInListSelection(range,details);
+  const allUnordered=!details.plain&&before.length>0&&before.every(item=>item.parentElement?.tagName==='UL')&&
+    (range.collapsed||document.queryCommandState('insertUnorderedList'));
+  const allChecklist=allUnordered&&before.every(item=>item.hasAttribute('data-checklist'));
+  const native=name==='insertChecklist'?'insertUnorderedList':name;
+  document.execCommand('styleWithCSS',false,false);
+  if(name==='insertChecklist'&&allUnordered&&!allChecklist){
+    before.forEach(item=>{if(!item.hasAttribute('data-checklist'))item.dataset.checklist='unchecked';});
+    return;
+  }
+  if(name==='insertUnorderedList'&&allUnordered&&before.some(item=>item.hasAttribute('data-checklist'))){
+    before.forEach(item=>item.removeAttribute('data-checklist'));
+    return;
+  }
+  if(name==='insertChecklist'&&allChecklist)before.forEach(item=>item.removeAttribute('data-checklist'));
+  document.execCommand(native,false,null);
+  const after=sel.rangeCount?itemsInListSelection(sel.getRangeAt(0)):[];
+  if(name==='insertChecklist'&&!allChecklist){
+    after.forEach(item=>{if(item.parentElement?.tagName==='UL'&&!item.hasAttribute('data-checklist'))item.dataset.checklist='unchecked';});
+  }else if(name!=='insertChecklist'){
+    after.forEach(item=>item.removeAttribute('data-checklist'));
+  }
+}
+function toggleChecklistItem(item){
+  if(!item?.matches('ul > li[data-checklist]:not([data-list-empty])')||!notes.contains(item)||
+      !storageReady||syncApplying||externalChange||deletedHere||!notes.isContentEditable)return false;
+  item.dataset.checklist=item.dataset.checklist==='checked'?'unchecked':'checked';
+  changed();return true;
+}
+// A marker is outside the LI box. Hit-test its first ruled row, including
+// the margin immediately beside the words, without intercepting text taps.
+function checkboxAtPoint(e){
+  const hit=e.target.closest?.('li,ul')||(e.target===notes?notes:null);
+  if(!hit||!notes.contains(hit))return null;
+  const candidates=hit.matches('li')?[hit,...hit.querySelectorAll('li[data-checklist]')]:[...hit.querySelectorAll('li[data-checklist]')];
+  return candidates.reverse().find(item=>{
+    if(!item.matches('ul > li[data-checklist]:not([data-list-empty])'))return false;
+    const r=item.getBoundingClientRect(),line=parseFloat(getComputedStyle(item).lineHeight)||32;
+    const width=Math.max(28,parseFloat(getComputedStyle(item).fontSize)*1.6);
+    return e.clientX>=r.left-width&&e.clientX<r.left&&e.clientY>=r.top&&e.clientY<r.top+Math.min(line,r.height);
+  })||null;
+}
+let checkboxGesture=null;
+notes.addEventListener('pointerdown',e=>{
+  const item=e.isPrimary&&e.button===0?checkboxAtPoint(e):null;
+  checkboxGesture=item?{item,x:e.clientX,y:e.clientY}:null;
+  if(checkboxGesture&&e.pointerType==='mouse')e.preventDefault();
+},true);
+notes.addEventListener('pointermove',e=>{
+  if(checkboxGesture&&Math.hypot(e.clientX-checkboxGesture.x,e.clientY-checkboxGesture.y)>8)checkboxGesture=null;
+},{passive:true});
+notes.addEventListener('pointercancel',()=>{checkboxGesture=null;});
+notes.addEventListener('click',e=>{
+  const gesture=checkboxGesture;checkboxGesture=null;
+  const item=checkboxAtPoint(e);
+  if(!gesture||!item||item!==gesture.item)return;
+  if(toggleChecklistItem(item)){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+// Enter uses native list splitting. A new task starts unchecked even if the
+// browser cloned the attributes from a completed task.
+let splitChecklistItem=null;
+notes.addEventListener('beforeinput',e=>{
+  splitChecklistItem=null;
+  if(e.inputType!=='insertParagraph')return;
+  const sel=window.getSelection();
+  const item=sel?.rangeCount?itemsInListSelection(sel.getRangeAt(0))[0]:null;
+  if(item?.hasAttribute('data-checklist'))splitChecklistItem=item;
+},true);
+notes.addEventListener('input',e=>{
+  if(e.inputType==='insertParagraph'&&splitChecklistItem){
+    const sel=window.getSelection(),item=sel?.rangeCount?itemsInListSelection(sel.getRangeAt(0))[0]:null;
+    if(item&&item.parentElement?.tagName==='UL')item.dataset.checklist='unchecked';
+  }
+  splitChecklistItem=null;
+},true);
+notes.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||!(e.ctrlKey||e.metaKey)||e.shiftKey||e.altKey||e.isComposing)return;
+  const sel=window.getSelection(),item=sel?.rangeCount&&sel.isCollapsed?itemsInListSelection(sel.getRangeAt(0))[0]:null;
+  if(toggleChecklistItem(item)){e.preventDefault();e.stopImmediatePropagation();}
+},true);
 function applyCellCommand(name,value,ctx){
   if(!ctx.cells.length)return false;
-  if(!textAlignCommands[name]&&!['insertUnorderedList','insertOrderedList','removeFormat','indent','outdent'].includes(name))return false;
+  if(!textAlignCommands[name]&&!listCommands.has(name)&&!['removeFormat','indent','outdent'].includes(name))return false;
   for(const cell of ctx.cells){
     if(!notes.contains(cell))continue;
     if(textAlignCommands[name]){cell.style.textAlign=textAlignCommands[name];for(const el of cell.querySelectorAll('[data-text-alignment],[style]')){if(el.matches('img')||el.closest('table')!==cell.closest('table'))continue;if(fragmentAlignment(el))setFragmentAlignment(el,textAlignCommands[name]);else if(explicitAlignment(el))el.style.textAlign=textAlignCommands[name];}continue;}
     const r=document.createRange();r.selectNodeContents(cell);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);
     if(name==='indent'||name==='outdent'){changeTextIndent(name==='outdent');}
+    else if(listCommands.has(name))applyListCommand(name);
     else {document.execCommand('styleWithCSS',false,false);document.execCommand(name,false,value);}
   }
   restoreFormattingSelection(ctx);changed();return true;
@@ -1142,7 +1255,7 @@ function styleShortcut(e){
 function updateTools() {
   if(headerIsTarget()){
     const st=getComputedStyle(heading);
-    const state={bold:Number(st.fontWeight)>=600,italic:st.fontStyle!=='normal',strikeThrough:st.textDecorationLine.includes('line-through'),underline:st.textDecorationLine.includes('underline'),justifyCenter:true,justifyLeft:false,justifyRight:false};
+    const state={bold:Number(st.fontWeight)>=600,italic:st.fontStyle!=='normal',strikeThrough:st.textDecorationLine.includes('line-through'),underline:st.textDecorationLine.includes('underline'),justifyCenter:true,justifyLeft:false,justifyRight:false,insertChecklist:false,insertUnorderedList:false,insertOrderedList:false};
     for(const b of document.querySelectorAll('[data-command]'))if(b.dataset.command in state)b.setAttribute('aria-pressed',String(state[b.dataset.command]));
     return;
   }
@@ -1151,14 +1264,19 @@ function updateTools() {
   const nodes = runs.length ? runs.map(r=>r.first.parentElement) : [(range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement)];
   const context=formattingSelection(),parts=formattingParts(context);
   const alignment = (context.cells.length?context.cells:nodes).map(n=>getComputedStyle(n).textAlign.replace(/^-(webkit|moz)-/,''));
+  const listDetails={plain:false},listItems=itemsInListSelection(range,listDetails);
+  const checklist=!listDetails.plain&&listItems.length>0&&listItems.every(item=>item.hasAttribute('data-checklist'));
   for (const b of document.querySelectorAll('[data-command]')) {
     if (textAlignCommands[b.dataset.command]) b.setAttribute('aria-pressed', String(alignment.every(a=>a===textAlignCommands[b.dataset.command] || (a==='start' && textAlignCommands[b.dataset.command]==='left'))));
     else if (inlineStyleCommands.has(b.dataset.command)){b.setAttribute('aria-pressed',String(parts.length?parts.every(p=>isInlineStyle(p.n,b.dataset.command)):document.queryCommandState(b.dataset.command)));}
-    else if (['insertUnorderedList','insertOrderedList'].includes(b.dataset.command)) b.setAttribute('aria-pressed', String(document.queryCommandState(b.dataset.command)));
+    else if (listCommands.has(b.dataset.command)){
+      const on=b.dataset.command==='insertChecklist'?checklist:!checklist&&document.queryCommandState(b.dataset.command);
+      b.setAttribute('aria-pressed',String(on));
+    }
   }
 }
 function command(name, value = null) {
-  if(headerIsTarget() && headerCommand(name))return;
+  if(headerIsTarget() && (listCommands.has(name)||headerCommand(name)))return;
   const ctx=formattingSelection();
   if(inlineStyleCommands.has(name)&&applyInlineStyle(name,ctx))return;
   if(applyCellCommand(name,value,ctx))return;
@@ -1170,7 +1288,9 @@ function command(name, value = null) {
     const fragment = inNotes(r) && textBlock(r.startContainer);
     if (fragment && fragmentAlignment(fragment)) { setFragmentAlignment(fragment,textAlignCommands[name]); capture(); changed(); return; }
   }
-  document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value); capture(); changed();
+  if(listCommands.has(name))applyListCommand(name);
+  else {document.execCommand('styleWithCSS', false, false); document.execCommand(name, false, value);}
+  capture(); changed();
 }
 document.addEventListener('selectionchange',()=>{capture();scheduleViewRefresh({tools:true,typing:true});});
 notes.addEventListener('input',onNotesInput);
@@ -1386,7 +1506,7 @@ const blockTags = new Set('DIV P H1 H2 H3 H4 H5 H6 UL OL BLOCKQUOTE TABLE'.split
 function listMD(n, depth = 0) {
   let i = 1; const out = [];
   for (const li of [...n.children].filter(x => x.tagName === 'LI')) {
-    const marker = n.tagName === 'OL' ? `${i++}. ` : '- ', pad = ' '.repeat(depth * 4);
+    const marker = li.dataset.checklist==='checked'?'- [x] ':li.dataset.checklist==='unchecked'?'- [ ] ':n.tagName === 'OL' ? `${i++}. ` : '- ', pad = ' '.repeat(depth * 4);
     const kids = [...li.childNodes], children = kids.filter(x => !['UL','OL'].includes(x.tagName));
     const body = children.map(x => blockTags.has(x.tagName) ? block(x) : inline(x)).join('').trim();
     out.push(pad + marker + body.replace(/\n/g,'\n' + pad + ' '.repeat(marker.length)));

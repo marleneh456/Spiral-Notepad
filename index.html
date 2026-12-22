@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=editable-links-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=list-empty-3" defer></script><script src="script.js?v=fast-edit-switch-1" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=fast-edit-switch-1" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=fast-edit-switch-1" defer></script><script src="device-sync.js?v=fast-edit-switch-1" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=checkbox-list-1"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=checkbox-list-1" defer></script><script src="script.js?v=checkbox-list-1" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=fast-edit-switch-1" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=fast-edit-switch-1" defer></script><script src="device-sync.js?v=fast-edit-switch-1" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -122,6 +122,7 @@
       <section class="tool-section"><h3>Lists and indentation</h3>
         <button class="wide" type="button" data-command="insertUnorderedList"><span class="tool-icon">☷</span> Bulleted list</button>
         <button class="wide" type="button" data-command="insertOrderedList"><span class="tool-icon">≡</span> Numbered list</button>
+        <button class="wide" type="button" data-command="insertChecklist" aria-pressed="false" title="Checkbox list — click or tap a square to check it"><span class="tool-icon" aria-hidden="true">☑</span> Checkbox list</button>
         <div class="tool-grid two"><button type="button" data-command="outdent" title="Remove one tab before selected text (Shift+Tab)" aria-keyshortcuts="Shift+Tab">⇤ <span>Decrease indent</span></button><button type="button" data-command="indent" title="Insert one tab before selected text (Tab)" aria-keyshortcuts="Tab">⇥ <span>Increase indent</span></button></div>
         <p class="indent-hint">Select text, then press Tab or Shift+Tab. Indents the selection start in the header or notes.</p>
       </section>

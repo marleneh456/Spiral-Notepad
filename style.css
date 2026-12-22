@@ -99,6 +99,13 @@ button:focus-visible { outline: 2px solid #476e91; outline-offset: 3px; }
    recoloring the rest of the item or inheriting another item's override. */
 #notes li { --list-marker-color: currentColor; }
 #notes li::marker { color: var(--list-marker-color, currentColor); }
+/* Native list items keep the normal caret, wrapping, and list editing.
+   Status lives on the item, not in its editable words. */
+#notes ul > li[data-checklist="unchecked"] { list-style-type: "☐  "; }
+#notes ul > li[data-checklist="checked"] { list-style-type: "☑  "; }
+#notes ul > li[data-checklist]::marker { font-family: Arial, sans-serif; font-weight: 400; font-style: normal; }
+#notes ul > li[data-checklist][data-list-empty] { list-style-type: none; }
+
 /* Blank list items keep a full editable line, but consume no number.
    Override the implicit list-item increment without changing the UL/OL DOM. */
 #notes li[data-list-empty] {
