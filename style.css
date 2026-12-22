@@ -952,3 +952,8 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
   .annotation-panel .page-ink-tools button { font-size:10px; font-weight:600; overflow-wrap:anywhere; line-height:1.2; }
   #pageInkToggle { font-size:9px; font-weight:600; padding:4px 3px; line-height:1.2; white-space:nowrap; min-height:44px; }
 }
+
+/* Flowing pictures occupy real document space as their display width grows. */
+#notes img:not([data-image-layout="front"]):not([data-image-layout="behind"]) {max-height:none; height:auto;}
+#notes img[data-image-layout="inline"] { display:inline-block; max-width:calc(100% - 12px); vertical-align:middle; }
+#notes img[data-image-layout="inline"][data-image-align] {display:inline-block;}

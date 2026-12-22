@@ -318,6 +318,13 @@ function fixedImageTop(el){
   if(raw===null||raw==='')return null;
   const n=Number(raw);return Number.isInteger(n)&&n>=0&&n<=1000000?n:null;
 }
+const overlayPlacement=value=>value==='front'||value==='behind';
+function legacyFlowResize(img){
+  return imagePlacement(img)==='front'&&fixedImageTop(img)!==null&&img.getAttribute('data-image-overlay-explicit')!=='1'&&img.alt!=='Notebook drawing'&&(pageAlignment(imageAlignment(img))||besideAlignment(imageAlignment(img)));
+}
+function flowPlacementForAlignment(alignment){
+  return besideAlignment(alignment)?'inline':'block';
+}
 const pageAlignment=value=>['left','center','right'].includes(value);
 const nextAlignment=value=>value==='next-text'||value==='next-text-left';
 const besideAlignment=value=>value==='beside-left'||value==='beside-right'||nextAlignment(value);
@@ -378,7 +385,7 @@ function setImagePlacement(el, placement,order=0){
   if(placement==='front'||placement==='behind'){
     const n=Number.isSafeInteger(order)&&Math.abs(order)<=100000?order:0;
     el.setAttribute('data-image-order',String(placement==='front'?Math.max(1,n):Math.min(-1,n)));
-  }else {el.removeAttribute('data-image-order');el.removeAttribute('data-image-top');el.removeAttribute('data-image-free-x');el.removeAttribute('data-image-free-cell');for(const attr of ['data-image-x','data-image-fit','data-image-anchor','data-image-ratio','data-image-anchor-start','data-image-anchor-end'])el.removeAttribute(attr);}
+  }else {el.removeAttribute('data-image-overlay-explicit');el.removeAttribute('data-image-order');el.removeAttribute('data-image-top');el.removeAttribute('data-image-free-x');el.removeAttribute('data-image-free-cell');for(const attr of ['data-image-x','data-image-fit','data-image-anchor','data-image-ratio'])el.removeAttribute(attr);}
   applyImagePlacementStyle(el);
 }
 function nextImageLayer(placement){
@@ -502,6 +509,7 @@ function cleanHTML(html, exported=false) {
     if(el.tagName==='IMG'&&!validImage(src)){el.remove();continue;}
     const fragment = fragmentAlignment(el), alignment = explicitAlignment(el), width = el.tagName==='IMG' ? imageWidth(el) : null, imgAlign=el.tagName==='IMG'?imageAlignment(el):'';
     const imgRotation=el.tagName==='IMG'?imageRotation(el):0;
+    const explicitOverlay=el.tagName==='IMG'&&el.getAttribute('data-image-overlay-explicit')==='1';
     const freeX=el.tagName==='IMG'?imageNumber(el,'data-image-free-x',100):null,freeCell=el.tagName==='IMG'?readFreeCell(el):null;
     const imgPlacement=el.tagName==='IMG'?imagePlacement(el):'block',imgOrder=el.tagName==='IMG'?imageLayerOrder(el):0,imgTop=el.tagName==='IMG'?fixedImageTop(el):null;
     const besideData=el.tagName==='IMG'?Object.fromEntries([...(besideAlignment(imgAlign)?[['data-image-x',100],['data-image-fit',100],['data-image-anchor',10000000],['data-image-ratio',10000]]:[]),['data-image-anchor-start',10000000],['data-image-anchor-end',10000000]].map(([name,max])=>[name,imageNumber(el,name,max)])):{};
@@ -530,7 +538,7 @@ function cleanHTML(html, exported=false) {
     if(listStart!==null&&/^-?\d{1,6}$/.test(listStart))el.setAttribute('start',listStart);
     if(listValue!==null&&/^-?\d{1,6}$/.test(listValue))el.setAttribute('value',listValue);
     if(checklist)el.dataset.checklist=checklist;
-    if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);if(imgTop!==null&&['front','behind'].includes(imgPlacement))el.setAttribute('data-image-top',String(imgTop));if(imgTop!==null&&['front','behind'].includes(imgPlacement))for(const [name,value] of Object.entries(besideData))if(value!==null)el.setAttribute(name,String(value));if(imgPlacement!=='block')setImagePlacement(el,imgPlacement,imgOrder);if(imgRotation)setImageRotation(el,imgRotation);if(imgAlign==='free'&&imgTop!==null){if(freeX!==null)el.setAttribute('data-image-free-x',String(freeX));if(freeCell)el.setAttribute('data-image-free-cell',freeCell.join(','));}}
+    if(el.tagName==='IMG'){el.setAttribute('src',src);el.setAttribute('alt',alt);el.setAttribute('draggable','false');if(width!==null)el.style.width=width+'%';if(imgAlign)setImageAlignment(el,imgAlign);if(imgTop!==null&&['front','behind'].includes(imgPlacement))el.setAttribute('data-image-top',String(imgTop));for(const [name,value] of Object.entries(besideData))if(value!==null&&(name==='data-image-anchor-start'||name==='data-image-anchor-end'||imgTop!==null&&overlayPlacement(imgPlacement)))el.setAttribute(name,String(value));if(imgPlacement!=='block')setImagePlacement(el,imgPlacement,imgOrder);if(explicitOverlay&&overlayPlacement(imgPlacement))el.setAttribute('data-image-overlay-explicit','1');if(imgRotation)setImageRotation(el,imgRotation);if(imgAlign==='free'&&imgTop!==null){if(freeX!==null)el.setAttribute('data-image-free-x',String(freeX));if(freeCell)el.setAttribute('data-image-free-cell',freeCell.join(','));}}
     if(el.tagName==='FONT'){
       const span=document.createElement('span');for(const attr of el.attributes)span.setAttribute(attr.name,attr.value);
       span.append(...el.childNodes);el.replaceWith(span);
@@ -2793,6 +2801,79 @@ function refreshPageAlignedArtwork(){
     paintArtworkRotation(img);
   }
 }
+// Flowing images live in the editable document, so their real size reserves
+// space for the image and automatically pushes subsequent text downward.
+function flowImageAnchor(img,preferred=null){
+  const remembered=rememberedImageRange(img);
+  if(remembered&&inNotes(remembered))return remembered;
+  if(fixedImageTop(img)===null&&notes.contains(img)){
+    const r=document.createRange();r.setStartBefore(img);r.collapse(true);return r;
+  }
+  // Older overlays may lack an anchor. Find the nearest existing line by
+  // its saved page position rather than inserting the picture at page end.
+  const top=notes.getBoundingClientRect().top+(fixedImageTop(img)??0);
+  const candidates=[...notes.childNodes].filter(n=>n!==img&&!(n.nodeType===1&&n.matches('img[data-image-top]')));
+  let best=null,distance=Infinity;
+  for(const n of candidates){
+    const r=document.createRange();r.selectNode(n);const b=r.getBoundingClientRect();
+    if(!b.height)continue;
+    const d=Math.abs(b.top-top);if(d<distance){best=n;distance=d;}
+  }
+  if(best){const r=document.createRange();r.setStartBefore(best);r.collapse(true);return r;}
+  if(inNotes(preferred))return preferred.cloneRange();
+  const r=document.createRange();r.selectNodeContents(notes);r.collapse(false);return r;
+}
+function detachFlowImage(img){
+  const parent=img.parentElement;
+  if(parent&&parent!==notes&&parent.matches('div,p')&&parent.childNodes.length===1)parent.remove();
+  else img.remove();
+  if(parent?.matches('td,th')&&!parent.childNodes.length)parent.append(document.createElement('br'));
+}
+function insertFlowImage(img,range,placement=imagePlacement(img),alignment=imageAlignment(img)){
+  const r=inNotes(range)?range.cloneRange():document.createRange();
+  if(!inNotes(range)){r.selectNodeContents(notes);r.collapse(false);}
+  for(const attr of ['data-image-anchor','data-image-anchor-start','data-image-anchor-end'])img.removeAttribute(attr);
+  rememberImageTextRange(img,r);
+  r.collapse(alignment==='next-text-left'||alignment==='beside-left');
+  let caret;
+  if(placement==='block'){
+    // Put an aligned image on its own editable line, without touching the
+    // selected words or placing invalid block elements inside bold/link runs.
+    const wrapper=document.createElement('div');wrapper.append(img);
+    let n=r.startContainer,entry=n.nodeType===1?n:n.parentElement;
+    const cell=entry?.closest('td,th');
+    if(cell&&notes.contains(cell)){
+      r.insertNode(img); // keep pictures in their selected table cell
+      caret=document.createRange();caret.setStartAfter(img);
+    }else{
+      let anchor=n;
+      while(anchor&&anchor!==notes&&anchor.parentNode!==notes)anchor=anchor.parentNode;
+      if(n===notes){
+        notes.insertBefore(wrapper,notes.childNodes[r.startOffset]||null);
+      }else if(anchor?.parentNode===notes){
+        // Reuse an empty line. A text paragraph keeps every selected word,
+        // and the image is inserted immediately after that paragraph.
+        if(anchor.nodeType===1&&anchor.matches('div,p')&&!anchor.textContent.trim()&&!anchor.querySelector('img,table'))anchor.replaceWith(wrapper);
+        else if(anchor.nodeType===3&&n===anchor){
+          const tail=anchor.splitText(r.startOffset);notes.insertBefore(wrapper,tail);
+        }else anchor.after(wrapper);
+      }else notes.append(wrapper);
+      caret=document.createRange();caret.setStartAfter(wrapper);
+      // Make a place to continue typing after an image at the end of a page.
+      if(!wrapper.nextSibling){const blank=tableBlankLine();wrapper.after(blank);caret.selectNodeContents(blank);caret.collapse(true);}
+    }
+  }else{
+    r.insertNode(img);caret=document.createRange();caret.setStartAfter(img);
+  }
+  caret.collapse(true);return caret;
+}
+function convertImageToFlow(img,placement=flowPlacementForAlignment(imageAlignment(img)),alignment=imageAlignment(img),preferred=null){
+  const r=flowImageAnchor(img,preferred);
+  detachFlowImage(img);
+  setImageAlignment(img,alignment==='free'?'left':alignment||'left');
+  setImagePlacement(img,placement);
+  return insertFlowImage(img,r,placement,imageAlignment(img));
+}
 function placeImageAtRange(img,range,ratio=1){
   if(['front','behind'].includes(imagePlacement(img))){
     const rootRect=notes.getBoundingClientRect(),r=inNotes(range)?range.cloneRange():null;
@@ -2814,11 +2895,8 @@ function placeImageAtRange(img,range,ratio=1){
     notes.append(img);artworkChanged();selectImage(img);return true;
   }
   clearTableSelection();selectImage(null);closeTableMenu();
-  const r=inNotes(range)?range.cloneRange():document.createRange();
-  if(!inNotes(range))r.selectNodeContents(notes);
-  r.collapse(false);r.insertNode(img);
-  r.setStartAfter(img);r.collapse(true);
-  notes.focus({preventScroll:true});const selection=window.getSelection();selection.removeAllRanges();selection.addRange(r);savedRange=r.cloneRange();activeCell=null;
+  const r=insertFlowImage(img,range);
+  notes.focus({preventScroll:true});const selection=window.getSelection();selection.removeAllRanges();selection.addRange(r);savedRange=r.cloneRange();activeCell=cellAt(r.startContainer);
   changed();img.scrollIntoView({block:'nearest',inline:'nearest'});return true;
 }
 // Move an isolated, old-style image block beside the nearest text when its
@@ -2851,8 +2929,19 @@ function moveImageBesideText(img,placement){
 function changeSelectedImageLayer(placement){
   const img=selectedImage;
   if(!img||!notes.contains(img)||!storageReady||syncApplying||externalChange||deletedHere)return;
-  setImagePlacement(img,placement,nextImageLayer(placement));moveImageBesideText(img,placement);
-  if(fixedImageTop(img)!==null)artworkChanged();else changed();selectNotebookImage(img);
+  const wasFlow=!overlayPlacement(imagePlacement(img))||fixedImageTop(img)===null;
+  if(wasFlow){
+    const range=flowImageAnchor(img),ratio=img.naturalWidth/Math.max(1,img.naturalHeight)||1;
+    const top=Math.max(0,Math.round(img.getBoundingClientRect().top-notes.getBoundingClientRect().top));
+    rememberImageTextRange(img,range);
+    detachFlowImage(img);notes.append(img);img.dataset.imageTop=String(top);
+    if(besideAlignment(imageAlignment(img))){
+      const slot=besideGeometry(img,range,imageAlignment(img),ratio,top);
+      if(slot)storeBesideGeometry(img,slot,range,ratio);
+    }
+  }
+  setImagePlacement(img,placement,nextImageLayer(placement));img.dataset.imageOverlayExplicit='1';
+  if(wasFlow)changed();else artworkChanged();selectNotebookImage(img);
 }
 function rotateSelectedImage(value,relative=false){
   const img=selectedImage;
@@ -2884,14 +2973,7 @@ function prettyBytes(n){return n>=1024*1024?`${(n/(1024*1024)).toFixed(2)} MB`:`
 function chosenWidth(){const v=$('imageSizeSelect').value;return v==='original'?null:v==='custom'?Number($('customImageWidth').value):Number(v);}
 function refreshImageDialog(){
   if(!imageDraft)return;
-  const fixed=imageDraft.mode==='insert'||fixedImageTop(imageDraft.img||{getAttribute:()=>null})!==null;
-  for(const option of $('imagePlacement').options){
-    const flow=!['front','behind'].includes(option.value);
-    option.disabled=fixed&&flow;option.hidden=fixed&&flow;
-  }
-  if(!imageDraft.header&&fixed&&!['front','behind'].includes(chosenImagePlacement)){
-    chosenImagePlacement='front';$('imagePlacement').value='front';
-  }
+  for(const option of $('imagePlacement').options){option.disabled=false;option.hidden=false;}
   const header=!!imageDraft.header,max=100,min=header?5:1;
   for(const option of $('imageSizeSelect').options)option.disabled=header&&option.value==='original';
   $('customImageWidth').min=String(min);$('customImageWidth').max=String(max);
@@ -2914,8 +2996,8 @@ function refreshImageDialog(){
   $('imagePlacement').disabled=imageBusy||header;
   $('headerImagePlacement').hidden=!header;$('headerImagePlacementLabel').hidden=!header;
   $('headerImagePlacement').disabled=imageBusy||!header;
-  const hints={block:'The picture takes its own line and may move text.',inline:'Insert at the cursor alongside text. Reduce the width to fit.', 'wrap-left':'Text flows to the right of the image.', 'wrap-right':'Text flows to the left of the image.', front:'Place the image over the page without moving text or tables.', behind:'Place behind text without moving it. Select the image again from Notebook tools.'};
-  $('imagePlacementHint').textContent=header?'Keep the chosen width (5–100% of paper). Artwork can overlap the title and notes without shifting them.':nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Keeps the chosen size. May overlap text or tables without moving them.':besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':pageAlignment(chosenImageAlignment)&&['front','behind'].includes(chosenImagePlacement)?'Align to the '+(chosenImageAlignment==='center'?'center of the paper':chosenImageAlignment+' edge of the writing area')+' without moving text.':hints[chosenImagePlacement];
+  const hints={block:'The image gets its own line. Enlarging it automatically pushes the text below it down.',inline:'The image stays beside the selected words when it fits. Enlarging it pushes text down instead of overlapping it.', 'wrap-left':'Text flows to the right of the image.', 'wrap-right':'Text flows to the left of the image.', front:'Place the image over the page without moving text or tables.', behind:'Place behind text without moving it. Select the image again from Notebook tools.'};
+  $('imagePlacementHint').textContent=header?'Keep the chosen width (5–100% of paper). Artwork can overlap the title and notes without shifting them.':overlayPlacement(chosenImagePlacement)&&nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Keeps the chosen size. May overlap text or tables without moving them.':overlayPlacement(chosenImagePlacement)&&besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':pageAlignment(chosenImageAlignment)&&['front','behind'].includes(chosenImagePlacement)?'Align to the '+(chosenImageAlignment==='center'?'center of the paper':chosenImageAlignment+' edge of the writing area')+' without moving text.':hints[chosenImagePlacement];
   const bytes=imageDraft.bytes, tooBig=bytes>IMAGE_LIMIT;
   $('imageDetails').textContent=`${imageDraft.pixelWidth} × ${imageDraft.pixelHeight} px · ${prettyBytes(bytes)}`;
   $('imageCompression').hidden=imageDraft.mode==='resize'||!tooBig;
@@ -2941,7 +3023,7 @@ function openImageSize(draft,width,alignment='left',placement='block'){
 function openResizeImage(){
   if(!selectedImage||!notes.contains(selectedImage))return;
   const img=selectedImage,src=img.getAttribute('src');
-  openImageSize({mode:'resize',img,sheet:activeSheet(),range:inNotes(savedRange)?savedRange.cloneRange():null,src,bytes:sourceBytes(src),pixelWidth:img.naturalWidth,pixelHeight:img.naturalHeight},imageWidth(img),imageAlignment(img)||explicitAlignment(img.parentElement)||'left',imagePlacement(img));
+  openImageSize({mode:'resize',img,sheet:activeSheet(),range:inNotes(savedRange)?savedRange.cloneRange():null,src,bytes:sourceBytes(src),pixelWidth:img.naturalWidth,pixelHeight:img.naturalHeight},imageWidth(img),imageAlignment(img)||explicitAlignment(img.parentElement)||'left',legacyFlowResize(img)?flowPlacementForAlignment(imageAlignment(img)):imagePlacement(img));
 }
 $('resizeImage').addEventListener('click',openResizeImage);
 $('imageLayoutSelection').addEventListener('click',openResizeImage);
@@ -2953,18 +3035,18 @@ $('bringImageFront').addEventListener('click',()=>changeSelectedImageLayer('fron
 $('sendImageBack').addEventListener('click',()=>changeSelectedImageLayer('behind'));
 $('imagePlacement').addEventListener('change',()=>{
   chosenImagePlacement=$('imagePlacement').value;
-  if(!['front','behind'].includes(chosenImagePlacement)&&besideAlignment(chosenImageAlignment))chosenImageAlignment=chosenImageAlignment==='next-text-left'||chosenImageAlignment==='beside-left'?'left':'right';
+  if(chosenImagePlacement==='block'&&besideAlignment(chosenImageAlignment))chosenImageAlignment=chosenImageAlignment==='next-text-left'||chosenImageAlignment==='beside-left'?'left':'right';
+  if(chosenImagePlacement==='inline'&&!besideAlignment(chosenImageAlignment))chosenImageAlignment='next-text';
   if(chosenImagePlacement==='wrap-left')chosenImageAlignment='left';
   if(chosenImagePlacement==='wrap-right')chosenImageAlignment='right';
-  if(['inline','wrap-left','wrap-right'].includes(chosenImagePlacement)&&(chosenWidth()===null||chosenWidth()>65)){
+  if(['wrap-left','wrap-right'].includes(chosenImagePlacement)&&(chosenWidth()===null||chosenWidth()>65)){
     $('imageSizeSelect').value='custom';$('customImageWidth').value='40';
   }
   refreshImageDialog();
 });
 for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBesideChoices button'))b.addEventListener('click',()=>{
   chosenImageAlignment=b.dataset.imageAlignChoice;
-  if(besideAlignment(chosenImageAlignment)&&!['front','behind'].includes(chosenImagePlacement))chosenImagePlacement='front';
-  else if(pageAlignment(chosenImageAlignment)&&['inline','wrap-left','wrap-right'].includes(chosenImagePlacement))chosenImagePlacement='block';
+  if(!overlayPlacement(chosenImagePlacement))chosenImagePlacement=flowPlacementForAlignment(chosenImageAlignment);
   $('imagePlacement').value=chosenImagePlacement;
   $('imageSizeError').hidden=true;
   refreshImageDialog();
@@ -2995,7 +3077,7 @@ async function prepareNotebookImage(file,target,alt='Pasted image'){
   const probe=new Image();probe.src=src;await probe.decode();
   if(activeSheet()!==target.sheet)throw Error('The active page changed. Please paste or choose the image again.');
   if(document.querySelector('dialog[open]'))throw Error('Close the open dialog and try again.');
-  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,(!target.header&&inNotes(target.range)&&!target.range.collapsed)?'next-text':'left',target.header?'block':'front');
+  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,'left','block');
 }
 async function prepareClipboardImage(file,source,target){
   if(clipboardImagePending||imageDialog.open)return;
@@ -3125,14 +3207,23 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   if(!d||imageBusy||activeSheet()!==d.sheet||(w!==null&&(!Number.isInteger(w)||w<1||w>100)))return;
   if(d.mode==='resize'){
     if(!notes.contains(d.img))return;
-    const fixed=fixedImageTop(d.img)!==null,overlay=['front','behind'].includes(chosenImagePlacement);
-    if(fixed&&!overlay)return;
+    const fixed=fixedImageTop(d.img)!==null,overlay=overlayPlacement(chosenImagePlacement),previous=imagePlacement(d.img);
+    if(!overlay){
+      const img=d.img,oldAlignment=imageAlignment(img);
+      img.style.width=w===null?'':w+'%';
+      if(overlayPlacement(previous)||previous!==chosenImagePlacement||chosenImagePlacement==='inline'&&oldAlignment!==chosenImageAlignment){
+        convertImageToFlow(img,chosenImagePlacement,chosenImageAlignment,d.range);
+      }else{
+        setImageAlignment(img,chosenImageAlignment);setImagePlacement(img,chosenImagePlacement);
+      }
+      imageDialog.close();changed();selectNotebookImage(img);return;
+    }
     const convert=!fixed&&overlay&&(pageAlignment(chosenImageAlignment)||besideAlignment(chosenImageAlignment));
     const ratio=d.pixelWidth/Math.max(1,d.pixelHeight);
     const top=fixedImageTop(d.img)??Math.max(0,Math.round(d.img.getBoundingClientRect().top-notes.getBoundingClientRect().top));
     // Restore the original selection (both endpoints), not the incidental
     // collapsed caret left by selecting the image or opening this dialog.
-    const sideRange=rememberedImageRange(d.img)||(inNotes(d.range)?d.range:null);
+    const sideRange=rememberedImageRange(d.img)||(!fixed?flowImageAnchor(d.img,d.range):(inNotes(d.range)?d.range:null));
     let sideSlot=null;
     if(overlay&&besideAlignment(chosenImageAlignment)){
       sideSlot=besideGeometry(d.img,sideRange,chosenImageAlignment,ratio,top,w??25);
@@ -3141,8 +3232,8 @@ $('imageSizeForm').addEventListener('submit',async e=>{
     const original=imagePlacement(d.img),order=original===chosenImagePlacement?imageLayerOrder(d.img):nextImageLayer(chosenImagePlacement);
     if(overlay)rememberImageTextRange(d.img,sideRange);
     d.img.style.width=w===null?'':w+'%';setImageAlignment(d.img,chosenImageAlignment);
-    if(convert){d.img.dataset.imageTop=String(top);notes.append(d.img);}
-    setImagePlacement(d.img,chosenImagePlacement,order);
+    if(convert){detachFlowImage(d.img);d.img.dataset.imageTop=String(top);notes.append(d.img);}
+    setImagePlacement(d.img,chosenImagePlacement,order);d.img.dataset.imageOverlayExplicit='1';
     if(sideSlot)storeBesideGeometry(d.img,sideSlot,sideRange,ratio);
     if(!convert&&original!==chosenImagePlacement)moveImageBesideText(d.img,chosenImagePlacement);
     imageDialog.close();if(fixed&&!convert)artworkChanged();else changed();selectNotebookImage(d.img);return;
@@ -3157,8 +3248,9 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   savedRange=inNotes(d.range)?d.range:null;selectImage(null);
   const img=document.createElement('img');img.src=d.src;img.alt=d.alt;img.draggable=false;
   if(w!==null)img.style.width=w+'%';setImageAlignment(img,chosenImageAlignment);
-  const layer=chosenImagePlacement==='behind'?'behind':'front';
+  const layer=chosenImagePlacement;
   setImagePlacement(img,layer,nextImageLayer(layer));
+  if(overlayPlacement(layer))img.dataset.imageOverlayExplicit='1';
   if(!placeImageAtRange(img,savedRange,d.pixelWidth/Math.max(1,d.pixelHeight))){
     $('imageSizeError').textContent='Unable to measure the paper. Try again.';$('imageSizeError').hidden=false;return;
   }
@@ -4498,9 +4590,10 @@ function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
   const t=document.createElement('template');t.innerHTML=cleanHTML(payload.html);
   const el=t.content.firstElementChild;if(!el||el.tagName!==(payload.kind==='table'?'TABLE':'IMG'))return false;
   if(payload.kind==='image'&&!preservePlacement){
-    const placement=imagePlacement(el)==='behind'?'behind':'front';
-    el.removeAttribute('data-image-top');if(besideAlignment(imageAlignment(el))||imageAlignment(el)==='free')setImageAlignment(el,'right');if(!imageWidth(el))el.style.width='25%';
-    if(!imageAlignment(el))setImageAlignment(el,'right');
+    const alignment=imageAlignment(el)||'left';
+    const placement=legacyFlowResize(el)?flowPlacementForAlignment(alignment):imagePlacement(el);
+    el.removeAttribute('data-image-top');if(alignment==='free')setImageAlignment(el,'right');if(!imageWidth(el))el.style.width='25%';
+    if(!imageAlignment(el))setImageAlignment(el,'left');
     setImagePlacement(el,placement,nextImageLayer(placement));
     return placeImageAtRange(el,range);
   }

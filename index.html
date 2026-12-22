@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#263d50">
-<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=image-alignment-2"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=checkbox-list-1" defer></script><script src="script.js?v=image-alignment-2" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=fast-edit-switch-1" defer></script><script src="notebook-artwork-move.js?v=3" defer></script><script src="notebook-artwork-resize.js?v=header-clipboard-2" defer></script><script src="notebook-ink-ui.js?v=fast-edit-switch-1" defer></script><script src="device-sync.js?v=fast-edit-switch-1" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
+<title>Spiral Notepad</title><link rel="stylesheet" href="style.css?v=image-flow-3"><script src="markdown-parser.js" defer></script><script src="notebook-storage.js?v=fast-restore-4" defer></script><script src="notebook-ink.js?v=6" defer></script><script src="notebook-pdf-fullbleed.js?v=checkbox-list-1" defer></script><script src="script.js?v=image-flow-3" defer></script><script src="notebook-drawing.js?v=header-clipboard-2" defer></script><script src="notebook-header-media.js?v=fast-edit-switch-1" defer></script><script src="notebook-artwork-move.js?v=image-flow-3" defer></script><script src="notebook-artwork-resize.js?v=image-flow-3" defer></script><script src="notebook-ink-ui.js?v=fast-edit-switch-1" defer></script><script src="device-sync.js?v=fast-edit-switch-1" defer></script><link rel="stylesheet" href="device-sync.css?v=fast-restore-4">
 </head>
 <body>
 <main class="workspace">
@@ -390,8 +390,8 @@
     <label id="customImageWidthLabel" class="custom-image-width" hidden>Width (% of paper)<input id="customImageWidth" type="number" min="1" max="100" step="1" value="50"></label>
     <label id="headerImagePlacementLabel" class="image-size-label" for="headerImagePlacement" hidden>Header placement</label>
     <select id="headerImagePlacement" hidden><option value="next">Next to text — Right</option><option value="next-left">Next to text — Left</option><option value="left">Left of title</option><option value="right">Right of title</option><option value="below">Below title</option></select>
-    <label id="bodyImagePlacementLabel" class="image-size-label image-placement-label" for="imagePlacement">Text wrapping and layer</label>
-    <select id="imagePlacement"><option value="block">Own line (moves text)</option><option value="inline">In line with text</option><option value="wrap-left">Image left — text right</option><option value="wrap-right">Image right — text left</option><option value="front">In front of text (no shifting)</option><option value="behind">Behind text (no shifting)</option></select>
+    <label id="bodyImagePlacementLabel" class="image-size-label image-placement-label" for="imagePlacement">Image position and text flow</label>
+    <select id="imagePlacement"><option value="block">Own line — push text down</option><option value="inline">Next to text — push text down</option><option value="wrap-left">Image left — text right</option><option value="wrap-right">Image right — text left</option><option value="front">In front of text (no shifting)</option><option value="behind">Behind text (no shifting)</option></select>
     <p id="imagePlacementHint" class="image-details"></p>
     <div class="image-align-label" id="imageAlignLabel">Image alignment</div>
     <div class="tool-grid three" role="group" aria-labelledby="imageAlignLabel" id="imageAlignOptions">

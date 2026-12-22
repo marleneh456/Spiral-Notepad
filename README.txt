@@ -1,3 +1,18 @@
+IMAGE ALIGNMENT AND TEXT REFLOW
+================================
+Choose Add image, select Left, Center or Right under Image alignment,
+and Insert image. No text selection is required. The image uses its own
+line by default and growing it pushes the following text down.
+Alternatively, choose Next to text — Left or Right; the image is inserted
+at that selection endpoint (or caret) and surrounding text reflows.
+Image position and text flow still offers optional In front of text or
+Behind text for deliberate overlapping without moving text.
+Existing ordinary foreground overlays from earlier versions switch to
+flow layout when resized, unless explicitly kept in an overlay mode.
+Free-positioned pictures, drawings, and behind-text overlays retain their
+previous positioning, and header media keeps its existing layout.
+Moving an in-flow image freely on the paper converts it to an overlay.
+
 IMAGE ALIGNMENT AND NEXT TO TEXT
 --------------------------------
 In Add image or Size & layout, use Image alignment (Left, Center, Right)

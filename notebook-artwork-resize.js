@@ -75,7 +75,7 @@
       paper.tabIndex=-1;paper.focus({preventScroll:true});
       const native=window.getSelection?.();if(native&&!native.isCollapsed)native.removeAllRanges();
       width.min=item.region==='header'?'5':'1';width.value=clamp(item.size,Number(width.min),100);
-      status.textContent=isFlow(item)?'Older inline artwork: resizing may shift text. Use an overlay to move it without reflow.':'Selected. Drag the highlighted artwork to move it, or drag the corner to resize.';
+      status.textContent=isFlow(item)?'Selected. Resizing this image pushes the text below it down. Drag to move it.':'Selected. Drag the highlighted artwork to move it, or drag the corner to resize.';
     }
   }
   function cancel(){
@@ -187,7 +187,6 @@
     if(!active||!safe()||drag||moveGesture||rotateGesture||e.button!==0)return;
     const item=current();if(!item?.img)return;
     e.preventDefault();e.stopPropagation();
-    if(isFlow(item)){status.textContent='This older inline image cannot be moved without shifting the text. Reinsert it as an overlay.';return;}
     const b=item.img.getBoundingClientRect(),w=item.img.offsetWidth||b.width,h=item.img.offsetHeight||b.height,angle=imageRotation(item.img),rad=angle*Math.PI/180;
     const scale=Math.min(b.width/Math.max(1,Math.abs(Math.cos(rad))*w+Math.abs(Math.sin(rad))*h),b.height/Math.max(1,Math.abs(Math.sin(rad))*w+Math.abs(Math.cos(rad))*h));
     moveGesture={item,id:e.pointerId,sheet:activeSheet(),x:e.clientX,y:e.clientY,w:w*scale,h:h*scale,cx:b.left+b.width/2,cy:b.top+b.height/2,angle,moved:false,opacity:item.img.style.opacity};
@@ -262,15 +261,16 @@
   function resize(value){
     const item=current(),n=Number(value);
     if(!active||!safe()||sheet!==activeSheet()||!item?.img||!Number.isInteger(n)||n<(item.region==='header'?5:1)||n>100){status.textContent='Enter a whole-number width within the allowed range.';return false;}
-    if(isFlow(item)&&!confirm('This older inline picture takes up text space. Resizing it may change the line or table layout. Continue?')){refresh();return false;}
     if(item.region==='header'){
       if(!globalThis.NotebookHeaderMedia?.resizeAt(item.index,n))return false;
     }else{
-      const img=item.img;img.style.width=n+'%';applyImagePlacementStyle(img);
+      const img=item.img;img.style.width=n+'%';
+      if(legacyFlowResize(img))convertImageToFlow(img);
+      else applyImagePlacementStyle(img);
       if(isFlow(item))changed();else artworkChanged();
       selectImage(img);
     }
-    width.value=n;status.textContent='Resized to '+n+'%. '+(isFlow(item)?'Inline layout may change.':'Text and table content unchanged.');refresh();return true;
+    width.value=n;status.textContent='Resized to '+n+'%. '+(isFlow(item)?'Text below the image adjusts automatically.':'Text and table content unchanged.');refresh();return true;
   }
   function clearDrag(){ghost?.remove();ghost=null;drag=null;if(active)positionHandle();}
   function abortDrag(){if(!drag)return;const old=drag.old;clearDrag();width.value=old;}

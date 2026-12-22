@@ -60,11 +60,6 @@
     const img=region==='notes'?selectedImage:null,entry=region==='header'?globalThis.NotebookHeaderMedia?.selected():null;
     if(region==='notes'&&(!img||!notes.contains(img)))return;
     if(region==='header'&&!entry)return;
-    // Older line-flow images have occupied space in text or tables. Do not
-    // silently remove that space in a feature intended to preserve layout.
-    if(img&&(fixedImageTop(img)===null||img.parentElement!==notes)){
-      status.hidden=false;message.textContent='This older inline image occupies text space. Add it again as an overlay before moving it without shifting text.';return;
-    }
     mode={region,img,entry,sheet:activeSheet()};
     if(!sourceNode()){cancel();return;}
     status.hidden=false;message.textContent='Drag the artwork or tap its new position. Drop on a line, table cell or the header.';
@@ -106,6 +101,7 @@
     const old=mode,source=sourceNode(),sheet=old?.sheet;if(!source||!sheet||!safe()||sheet!==activeSheet()){cancel();return;}
     const media=globalThis.NotebookHeaderMedia;
     const entry=old.entry,src=source.getAttribute('src'),alt=source.alt||'Notebook image';
+    const wasFlow=old.region==='notes'&&(!overlayPlacement(imagePlacement(source))||fixedImageTop(source)===null||source.parentElement!==notes);
     const size=old.region==='header'?entry.size:imageWidth(source)??50;
     let layer=old.region==='header'?entry.layer||'behind':imagePlacement(source)==='behind'?'behind':'front';
     const rotation=imageRotation(source);
@@ -120,8 +116,8 @@
       if(!item){message.textContent='Unable to move this item. The original has not changed.';return;}
       const next=items.slice(),index=old.region==='header'?next.indexOf(entry):next.length;
       if(index<0){cancel();return;}
-      if(old.region==='notes'){next.push(item);selectImage(null);source.remove();}else next[index]=item;
-      sheet.headerMedia=next;cancel();media?.renderAfterMove(index);artworkChanged();return {region:"header",index};
+      if(old.region==='notes'){next.push(item);selectImage(null);detachFlowImage(source);}else next[index]=item;
+      sheet.headerMedia=next;cancel();media?.renderAfterMove(index);if(wasFlow)changed();else artworkChanged();return {region:"header",index};
     }
     const {r,left,right}=margins(notes);
     if(!r.width||!r.height){message.textContent='The note area is not ready. Try again.';return;}
@@ -136,13 +132,14 @@
     img.style.width=size+'%';setImageAlignment(img,'free');img.setAttribute('data-image-top',String(Math.round(clamp(posY-r.top,0,Math.max(0,r.height-height)))));
     img.setAttribute('data-image-free-x',String(fraction(posX,left,right-width)));
     if(anchor)img.setAttribute('data-image-free-cell',anchor.join(','));else img.removeAttribute('data-image-free-cell');
-    setImagePlacement(img,layer,nextImageLayer(layer));setImageRotation(img,rotation);
+    if(wasFlow){detachFlowImage(img);notes.append(img);}
+    setImagePlacement(img,layer,nextImageLayer(layer));img.dataset.imageOverlayExplicit='1';setImageRotation(img,rotation);
     if(old.region==='header'){
       const next=(sheet.headerMedia||[]).filter(item=>item!==entry);
       if(next.length)sheet.headerMedia=next;else delete sheet.headerMedia;
       notes.append(img);media?.renderAfterMove(-1);
     }
-    cancel();artworkChanged();selectImage(img);return {region:"notes",img};
+    cancel();if(wasFlow)changed();else artworkChanged();selectImage(img);return {region:"notes",img};
   }
   // The selected artwork itself can initiate a drag. Reuse the same
   // borderless relocation path without adding the full-paper move surface.
@@ -151,7 +148,7 @@
     const p=paper.getBoundingClientRect();
     if(pointerX<p.left||pointerX>p.right||pointerY<p.top||pointerY>p.bottom)return null;
     const sh=activeSheet(),entry=item.region==='header'?sh.headerMedia?.[item.index]:null;
-    if(item.region==='header'&&!entry||item.region==='notes'&&(fixedImageTop(item.img)===null||item.img.parentElement!==notes))return null;
+    if(item.region==='header'&&!entry||item.region==='notes'&&!notes.contains(item.img))return null;
     cancel();
     mode={region:item.region,img:item.img,entry,sheet:sh};
     const region=pointerY<header.getBoundingClientRect().bottom?'header':'notes';
