@@ -737,7 +737,10 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 .header-media-side img[data-header-media-layer="behind"],.header-media-below img[data-header-media-layer="behind"] { z-index:0; }
 
 /* Beside-text choices are separate from wrapping/layer controls. */
+#imageBesideLabel { margin-top:12px; }
 #imageBesideChoices { margin-top:6px; }
+#imageAlignOptions button, #imageBesideChoices button { touch-action:manipulation; min-height:48px; }
+#imageAlignOptions button[aria-pressed="true"], #imageBesideChoices button[aria-pressed="true"] { outline:2px solid #527d9c; outline-offset:-2px; }
 
 /* Exact cursor-position artwork is an independent borderless overlay. */
 .header-media-next {position:absolute; inset:0; pointer-events:none; overflow:hidden;}

@@ -318,6 +318,7 @@ function fixedImageTop(el){
   if(raw===null||raw==='')return null;
   const n=Number(raw);return Number.isInteger(n)&&n>=0&&n<=1000000?n:null;
 }
+const pageAlignment=value=>['left','center','right'].includes(value);
 const nextAlignment=value=>value==='next-text'||value==='next-text-left';
 const besideAlignment=value=>value==='beside-left'||value==='beside-right'||nextAlignment(value);
 function imageNumber(el,name,max){
@@ -366,6 +367,7 @@ function applyImagePlacementStyle(el){
 function setImageAlignment(el, alignment) {
   if(!['left','center','right','beside-left','beside-right','next-text','next-text-left','free'].includes(alignment))return;
   if(alignment!=='free')for(const attr of ['data-image-free-x','data-image-free-cell'])el.removeAttribute(attr);
+  else for(const attr of ['data-image-anchor-start','data-image-anchor-end'])el.removeAttribute(attr);
   if(!besideAlignment(alignment))for(const attr of ['data-image-x','data-image-fit','data-image-anchor','data-image-ratio'])el.removeAttribute(attr);
   el.setAttribute('data-image-align',alignment);applyImagePlacementStyle(el);
 }
@@ -376,7 +378,7 @@ function setImagePlacement(el, placement,order=0){
   if(placement==='front'||placement==='behind'){
     const n=Number.isSafeInteger(order)&&Math.abs(order)<=100000?order:0;
     el.setAttribute('data-image-order',String(placement==='front'?Math.max(1,n):Math.min(-1,n)));
-  }else {el.removeAttribute('data-image-order');el.removeAttribute('data-image-top');el.removeAttribute('data-image-free-x');el.removeAttribute('data-image-free-cell');for(const attr of ['data-image-x','data-image-fit','data-image-anchor','data-image-ratio'])el.removeAttribute(attr);}
+  }else {el.removeAttribute('data-image-order');el.removeAttribute('data-image-top');el.removeAttribute('data-image-free-x');el.removeAttribute('data-image-free-cell');for(const attr of ['data-image-x','data-image-fit','data-image-anchor','data-image-ratio','data-image-anchor-start','data-image-anchor-end'])el.removeAttribute(attr);}
   applyImagePlacementStyle(el);
 }
 function nextImageLayer(placement){
@@ -502,7 +504,7 @@ function cleanHTML(html, exported=false) {
     const imgRotation=el.tagName==='IMG'?imageRotation(el):0;
     const freeX=el.tagName==='IMG'?imageNumber(el,'data-image-free-x',100):null,freeCell=el.tagName==='IMG'?readFreeCell(el):null;
     const imgPlacement=el.tagName==='IMG'?imagePlacement(el):'block',imgOrder=el.tagName==='IMG'?imageLayerOrder(el):0,imgTop=el.tagName==='IMG'?fixedImageTop(el):null;
-    const besideData=el.tagName==='IMG'&&besideAlignment(imgAlign)?Object.fromEntries([['data-image-x',100],['data-image-fit',100],['data-image-anchor',10000000],['data-image-ratio',10000]].map(([name,max])=>[name,imageNumber(el,name,max)])):{};
+    const besideData=el.tagName==='IMG'?Object.fromEntries([...(besideAlignment(imgAlign)?[['data-image-x',100],['data-image-fit',100],['data-image-anchor',10000000],['data-image-ratio',10000]]:[]),['data-image-anchor-start',10000000],['data-image-anchor-end',10000000]].map(([name,max])=>[name,imageNumber(el,name,max)])):{};
     const textStyle=readTextStyle(el,exported);
     if(!exported&&el.tagName==='FONT'&&!textStyle['font-family']){const family=checkedFontFamily(el.getAttribute('face'));if(family)textStyle['font-family']=family;}
     if(!exported&&el.tagName==='FONT'&&!textStyle.color){const color=checkedTextColor(el.getAttribute('color'));if(color)textStyle.color=color;}
@@ -758,6 +760,7 @@ function layout({header=true,checkTables=true}={}) {
     if(endOfInk>noteRect.bottom+1)notes.style.minHeight=Math.ceil(endOfInk-noteRect.top)+'px';
   }
   refreshBesideArtwork();
+  refreshPageAlignedArtwork();
   globalThis.NotebookArtworkMove?.refresh();
   refreshArtworkRotations();
   globalThis.NotebookArtworkResize?.refresh();
@@ -825,6 +828,7 @@ function artworkChanged(){
   markPageHTMLDirty();
   refreshViewImageWidths();
   refreshBesideArtwork();
+  refreshPageAlignedArtwork();
   globalThis.NotebookArtworkMove?.refresh();
   refreshArtworkRotations();
   globalThis.NotebookArtworkResize?.refresh();
@@ -2695,6 +2699,19 @@ function artworkRangeAtOffset(offset){
   }
   return null;
 }
+// Store both selection endpoints even when the image is aligned to the page.
+// The same selected words can then be used again when the user switches back.
+function rememberImageTextRange(img,range){
+  const start=artworkTextOffset(range),end=artworkTextOffset(range,true);
+  if(start!==null&&end!==null){img.dataset.imageAnchorStart=String(start);img.dataset.imageAnchorEnd=String(end);}
+}
+function rememberedImageRange(img){
+  const old=imageNumber(img,'data-image-anchor',10000000);
+  const start=artworkRangeAtOffset(imageNumber(img,'data-image-anchor-start',10000000)??old);
+  const end=artworkRangeAtOffset(imageNumber(img,'data-image-anchor-end',10000000)??old);
+  if(start&&end){try{start.setEnd(end.endContainer,end.endOffset);}catch{}}
+  return start||end;
+}
 function besideGeometry(img,range,alignment,ratio,preferredTop=null,requestedWidth=null){
   const root=notes.getBoundingClientRect(),rects=[];
   if(!root.width||!root.height)return null;
@@ -2730,6 +2747,7 @@ function storeBesideGeometry(img,slot,range,ratio){
   img.setAttribute('data-image-x',String(slot.x));
   img.setAttribute('data-image-fit',String(slot.fit));
   img.setAttribute('data-image-ratio',String(Math.max(.05,Math.min(100,ratio||1))));
+  rememberImageTextRange(img,range);
   const anchor=artworkTextOffset(range,imageAlignment(img)==='next-text');
   if(anchor!==null)img.setAttribute('data-image-anchor',String(anchor));
   applyImagePlacementStyle(img);
@@ -2738,7 +2756,7 @@ function refreshBesideArtwork(){
   for(const img of notes.querySelectorAll(':scope > img[data-image-x]')){
     if(!besideAlignment(imageAlignment(img)))continue;
     const ratio=imageNumber(img,'data-image-ratio',100)||img.naturalWidth/Math.max(1,img.naturalHeight)||1;
-    const range=artworkRangeAtOffset(imageNumber(img,'data-image-anchor',10000000));
+    const range=rememberedImageRange(img);
     const slot=besideGeometry(img,range,imageAlignment(img),ratio,fixedImageTop(img));
     applyImagePlacementStyle(img);
     if(slot){
@@ -2752,6 +2770,29 @@ function refreshBesideArtwork(){
     }
   }
 }
+// Regular alignment uses the actual writing-area edges, not text-anchor
+// geometry. Recalculate after page resize, reload, and image-size changes.
+function refreshPageAlignedArtwork(){
+  const root=notes.getBoundingClientRect();
+  if(!root.width||!root.height)return;
+  const cs=getComputedStyle(notes),left=parseFloat(cs.paddingLeft)||0,right=parseFloat(cs.paddingRight)||0,available=Math.max(1,root.width-left-right);
+  for(const img of notes.querySelectorAll(':scope > img[data-image-top]')){
+    const alignment=imageAlignment(img);
+    if(!pageAlignment(alignment)||!['front','behind'].includes(imagePlacement(img)))continue;
+    applyImagePlacementStyle(img);
+    const ratio=img.naturalWidth/Math.max(1,img.naturalHeight);
+    // Do not leave an image cropped off the writing area, even at 100%.
+    img.style.maxWidth=Math.min(available,ratio>0?root.height*ratio:available)+'px';
+    img.style.maxHeight=root.height+'px';
+    const height=Math.min(root.height,img.offsetHeight||0);
+    const top=Math.max(0,Math.min(fixedImageTop(img),root.height-height));
+    img.style.top=top+'px';
+    if(alignment==='left'){img.style.left=left+'px';img.style.right='auto';}
+    else if(alignment==='center'){img.style.left=(left+available/2)+'px';img.style.right='auto';}
+    else{img.style.left='auto';img.style.right=right+'px';}
+    paintArtworkRotation(img);
+  }
+}
 function placeImageAtRange(img,range,ratio=1){
   if(['front','behind'].includes(imagePlacement(img))){
     const rootRect=notes.getBoundingClientRect(),r=inNotes(range)?range.cloneRange():null;
@@ -2761,6 +2802,8 @@ function placeImageAtRange(img,range,ratio=1){
     const line=r?.getBoundingClientRect(),target=line&&line.height>0?line.top-rootRect.top:Math.max(0,notesViewport.scrollTop||0);
     img.setAttribute('data-image-top',String(Math.max(0,Math.min(1000000,Math.round(target)))));
     if(imageWidth(img)===null)img.style.width='25%';
+    for(const attr of ['data-image-anchor','data-image-anchor-start','data-image-anchor-end'])img.removeAttribute(attr);
+    rememberImageTextRange(img,range);
     if(besideAlignment(imageAlignment(img))){
       const slot=besideGeometry(img,range,imageAlignment(img),ratio,target);
       if(!slot)return false;
@@ -2861,16 +2904,18 @@ function refreshImageDialog(){
   imagePreview.style.width=width===null?'auto':(valid?width:50)+'%';
   imagePreview.parentElement.style.justifyContent=({left:'flex-start',center:'center',right:'flex-end','beside-left':'flex-start','beside-right':'flex-end','next-text':'flex-end','next-text-left':'flex-start',free:'center'})[chosenImageAlignment];
   imagePreview.style.objectPosition=(chosenImageAlignment==='next-text'?'right':chosenImageAlignment==='next-text-left'?'left':chosenImageAlignment==='free'?'center':chosenImageAlignment.replace('beside-',''))+' center';
-  for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBesideChoices button')){b.setAttribute('aria-pressed',String(b.dataset.imageAlignChoice===chosenImageAlignment));b.hidden=besideAlignment(b.dataset.imageAlignChoice)&&!fixed;b.disabled=imageBusy||b.hidden;}
-  const canAlign=!header&&['block','front','behind'].includes(chosenImagePlacement);
+  // The two groups are always available for body images. Each is an
+  // alternative positioning mode; neither control changes the text alignment.
+  const canAlign=!header;
+  for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBesideChoices button')){b.setAttribute('aria-pressed',String(b.dataset.imageAlignChoice===chosenImageAlignment));b.hidden=false;b.disabled=imageBusy||header;}
   $('imageAlignOptions').hidden=!canAlign;$('imageAlignLabel').hidden=!canAlign;
-  $('imageBesideChoices').hidden=!canAlign||!fixed;
+  $('imageBesideChoices').hidden=!canAlign;$('imageBesideLabel').hidden=!canAlign;
   $('imagePlacement').hidden=header;$('bodyImagePlacementLabel').hidden=header;
   $('imagePlacement').disabled=imageBusy||header;
   $('headerImagePlacement').hidden=!header;$('headerImagePlacementLabel').hidden=!header;
   $('headerImagePlacement').disabled=imageBusy||!header;
   const hints={block:'The picture takes its own line and may move text.',inline:'Insert at the cursor alongside text. Reduce the width to fit.', 'wrap-left':'Text flows to the right of the image.', 'wrap-right':'Text flows to the left of the image.', front:'Place the image over the page without moving text or tables.', behind:'Place behind text without moving it. Select the image again from Notebook tools.'};
-  $('imagePlacementHint').textContent=header?'Keep the chosen width (5–100% of paper). Artwork can overlap the title and notes without shifting them.':nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Keeps the chosen size. May overlap text or tables without moving them.':besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':hints[chosenImagePlacement];
+  $('imagePlacementHint').textContent=header?'Keep the chosen width (5–100% of paper). Artwork can overlap the title and notes without shifting them.':nextAlignment(chosenImageAlignment)?'Place immediately '+(chosenImageAlignment==='next-text-left'?'before':'after')+' the selected words or caret. Keeps the chosen size. May overlap text or tables without moving them.':besideAlignment(chosenImageAlignment)?'Fits into unused space without moving words or tables.':pageAlignment(chosenImageAlignment)&&['front','behind'].includes(chosenImagePlacement)?'Align to the '+(chosenImageAlignment==='center'?'center of the paper':chosenImageAlignment+' edge of the writing area')+' without moving text.':hints[chosenImagePlacement];
   const bytes=imageDraft.bytes, tooBig=bytes>IMAGE_LIMIT;
   $('imageDetails').textContent=`${imageDraft.pixelWidth} × ${imageDraft.pixelHeight} px · ${prettyBytes(bytes)}`;
   $('imageCompression').hidden=imageDraft.mode==='resize'||!tooBig;
@@ -2908,12 +2953,22 @@ $('bringImageFront').addEventListener('click',()=>changeSelectedImageLayer('fron
 $('sendImageBack').addEventListener('click',()=>changeSelectedImageLayer('behind'));
 $('imagePlacement').addEventListener('change',()=>{
   chosenImagePlacement=$('imagePlacement').value;
+  if(!['front','behind'].includes(chosenImagePlacement)&&besideAlignment(chosenImageAlignment))chosenImageAlignment=chosenImageAlignment==='next-text-left'||chosenImageAlignment==='beside-left'?'left':'right';
+  if(chosenImagePlacement==='wrap-left')chosenImageAlignment='left';
+  if(chosenImagePlacement==='wrap-right')chosenImageAlignment='right';
   if(['inline','wrap-left','wrap-right'].includes(chosenImagePlacement)&&(chosenWidth()===null||chosenWidth()>65)){
     $('imageSizeSelect').value='custom';$('customImageWidth').value='40';
   }
   refreshImageDialog();
 });
-for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBesideChoices button'))b.addEventListener('click',()=>{chosenImageAlignment=b.dataset.imageAlignChoice;refreshImageDialog();});
+for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBesideChoices button'))b.addEventListener('click',()=>{
+  chosenImageAlignment=b.dataset.imageAlignChoice;
+  if(besideAlignment(chosenImageAlignment)&&!['front','behind'].includes(chosenImagePlacement))chosenImagePlacement='front';
+  else if(pageAlignment(chosenImageAlignment)&&['inline','wrap-left','wrap-right'].includes(chosenImagePlacement))chosenImagePlacement='block';
+  $('imagePlacement').value=chosenImagePlacement;
+  $('imageSizeError').hidden=true;
+  refreshImageDialog();
+});
 $('headerImagePlacement').addEventListener('change',refreshImageDialog);
 $('imageSizeSelect').addEventListener('change',refreshImageDialog);
 $('customImageWidth').addEventListener('input',refreshImageDialog);
@@ -2940,7 +2995,7 @@ async function prepareNotebookImage(file,target,alt='Pasted image'){
   const probe=new Image();probe.src=src;await probe.decode();
   if(activeSheet()!==target.sheet)throw Error('The active page changed. Please paste or choose the image again.');
   if(document.querySelector('dialog[open]'))throw Error('Close the open dialog and try again.');
-  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,(!target.header&&target.range)?'next-text':'right',target.header?'block':'front');
+  openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,(!target.header&&inNotes(target.range)&&!target.range.collapsed)?'next-text':'left',target.header?'block':'front');
 }
 async function prepareClipboardImage(file,source,target){
   if(clipboardImagePending||imageDialog.open)return;
@@ -3070,19 +3125,27 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   if(!d||imageBusy||activeSheet()!==d.sheet||(w!==null&&(!Number.isInteger(w)||w<1||w>100)))return;
   if(d.mode==='resize'){
     if(!notes.contains(d.img))return;
-    const fixed=fixedImageTop(d.img)!==null;
-    if(fixed&&!['front','behind'].includes(chosenImagePlacement))return;
-    let sideSlot=null,sideRange=null;
-    if(fixed&&besideAlignment(chosenImageAlignment)){
-      sideRange=artworkRangeAtOffset(imageNumber(d.img,'data-image-anchor',10000000))|| (inNotes(d.range)?d.range:null);
-      sideSlot=besideGeometry(d.img,sideRange,chosenImageAlignment,d.pixelWidth/Math.max(1,d.pixelHeight),fixedImageTop(d.img),w??25);
+    const fixed=fixedImageTop(d.img)!==null,overlay=['front','behind'].includes(chosenImagePlacement);
+    if(fixed&&!overlay)return;
+    const convert=!fixed&&overlay&&(pageAlignment(chosenImageAlignment)||besideAlignment(chosenImageAlignment));
+    const ratio=d.pixelWidth/Math.max(1,d.pixelHeight);
+    const top=fixedImageTop(d.img)??Math.max(0,Math.round(d.img.getBoundingClientRect().top-notes.getBoundingClientRect().top));
+    // Restore the original selection (both endpoints), not the incidental
+    // collapsed caret left by selecting the image or opening this dialog.
+    const sideRange=rememberedImageRange(d.img)||(inNotes(d.range)?d.range:null);
+    let sideSlot=null;
+    if(overlay&&besideAlignment(chosenImageAlignment)){
+      sideSlot=besideGeometry(d.img,sideRange,chosenImageAlignment,ratio,top,w??25);
       if(!sideSlot){$('imageSizeError').textContent='Unable to measure the paper. Try again.';$('imageSizeError').hidden=false;return;}
     }
     const original=imagePlacement(d.img),order=original===chosenImagePlacement?imageLayerOrder(d.img):nextImageLayer(chosenImagePlacement);
-    d.img.style.width=w===null?'':w+'%';setImageAlignment(d.img,chosenImageAlignment);setImagePlacement(d.img,chosenImagePlacement,order);
-    if(sideSlot)storeBesideGeometry(d.img,sideSlot,sideRange,d.pixelWidth/Math.max(1,d.pixelHeight));
-    if(original!==chosenImagePlacement)moveImageBesideText(d.img,chosenImagePlacement);
-    imageDialog.close();if(fixed)artworkChanged();else changed();selectNotebookImage(d.img);return;
+    if(overlay)rememberImageTextRange(d.img,sideRange);
+    d.img.style.width=w===null?'':w+'%';setImageAlignment(d.img,chosenImageAlignment);
+    if(convert){d.img.dataset.imageTop=String(top);notes.append(d.img);}
+    setImagePlacement(d.img,chosenImagePlacement,order);
+    if(sideSlot)storeBesideGeometry(d.img,sideSlot,sideRange,ratio);
+    if(!convert&&original!==chosenImagePlacement)moveImageBesideText(d.img,chosenImagePlacement);
+    imageDialog.close();if(fixed&&!convert)artworkChanged();else changed();selectNotebookImage(d.img);return;
   }
   if(d.bytes>IMAGE_LIMIT)return;
   if(d.header){
@@ -3103,7 +3166,7 @@ $('imageSizeForm').addEventListener('submit',async e=>{
   await drainScheduledWrites();
   if(unsavedSubject)alert('The image was inserted, but browser storage is full or unavailable. Download this page before closing the notebook.');
 });
-notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'){updateViewImageWidth(e.target);if(fixedImageTop(e.target)===null)scheduleViewRefresh({layout:true,checkTables:true});else {globalThis.NotebookArtworkMove?.refresh();fitRotatedArtwork(e.target,notes);}}},true);
+notes.addEventListener('load',e=>{if(e.target.tagName==='IMG'){updateViewImageWidth(e.target);if(fixedImageTop(e.target)===null)scheduleViewRefresh({layout:true,checkTables:true});else {refreshBesideArtwork();refreshPageAlignedArtwork();globalThis.NotebookArtworkMove?.refresh();refreshArtworkRotations();}}},true);
 
 // Table design metadata is intentionally restricted to known presets, flags and
 // hex colors, rather than allowing arbitrary imported CSS or attributes.
@@ -3991,7 +4054,7 @@ function pasteRichPayload(payload,range){
   const overlays=[...fragment.querySelectorAll('img')].filter(i=>fixedImageTop(i)!==null);
   const startRect=r.getBoundingClientRect(),destTop=Math.max(0,startRect.top-notes.getBoundingClientRect().top);
   const oldTop=overlays.length?Math.min(...overlays.map(fixedImageTop)):0;
-  for(const img of overlays){img.remove();const top=Math.max(0,Math.min(1000000,Math.round((startRect.height?destTop:0)+fixedImageTop(img)-oldTop)));img.dataset.imageTop=String(top);img.removeAttribute('data-image-anchor');}
+  for(const img of overlays){img.remove();const top=Math.max(0,Math.min(1000000,Math.round((startRect.height?destTop:0)+fixedImageTop(img)-oldTop)));img.dataset.imageTop=String(top);for(const attr of ['data-image-anchor','data-image-anchor-start','data-image-anchor-end'])img.removeAttribute(attr);}
   r.deleteContents();r.collapse(true);
   let last=fragment.lastChild;
   if(last&&block&&r.startContainer!==notes){
@@ -4010,7 +4073,7 @@ function pasteRichPayload(payload,range){
   }else if(last)r.insertNode(fragment);
   for(const img of overlays){
     const placement=imagePlacement(img);setImagePlacement(img,placement,nextImageLayer(placement));notes.append(img);
-    if(besideAlignment(imageAlignment(img))){const offset=artworkTextOffset(r);if(offset!==null)img.dataset.imageAnchor=String(offset);}
+    rememberImageTextRange(img,r);if(besideAlignment(imageAlignment(img))){const offset=artworkTextOffset(r);if(offset!==null)img.dataset.imageAnchor=String(offset);}
   }
   if(last&&notes.contains(last)){r.setStartAfter(last);r.collapse(true);}
   else if(!inNotes(r)){r.selectNodeContents(notes);r.collapse(false);}

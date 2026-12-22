@@ -1,3 +1,13 @@
+IMAGE ALIGNMENT AND NEXT TO TEXT
+--------------------------------
+In Add image or Size & layout, use Image alignment (Left, Center, Right)
+to position the image against the writing area. Alternatively, select a
+line or words and use Position next to selected text (Left or Right).
+Switch between the two groups by selecting a different button. The active
+choice is highlighted; the selected size and front/behind layer are kept.
+Existing overlay images can be realigned without moving text or tables.
+The original text anchor is remembered when changing to page alignment.
+
 ROTATE IMAGES AND DRAWINGS
 -------------------------
 Select an image or drawing on the notebook or from the item dropdown.
