@@ -104,9 +104,6 @@
         img.addEventListener('load',()=>fitRotatedArtwork(img,root,root.closest('.paper')||root));
         img.addEventListener('click',()=>{selectImage(null);select(i);});
         img.addEventListener('focus',()=>{selectImage(null);select(i);});
-        img.addEventListener('keydown',e=>{
-          if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();remove();}
-        });
         img.addEventListener('dblclick',()=>{if(drawing(item))$('editHeaderDrawing').click();});
         group.append(img);
       }
@@ -148,9 +145,9 @@
     const next=sanitizeHeaderMedia([{...old,rotation:normalizeArtworkRotation(angle)}])[0];
     return !!next&&assign(list().map((item,i)=>i===index?next:item),index);
   }
-  function removeAt(index){
+  function removeAt(index,ask=true){
     if(!list()[index]||!editable())return false;
-    if(!confirm('Remove this image or drawing from the header?'))return false;
+    if(ask&&!confirm('Remove this image or drawing from the header?'))return false;
     const ok=assign(list().filter((_,i)=>i!==index),-1);
     if(ok)message('Header item removed.');
     return ok;

@@ -374,7 +374,11 @@
   $('pageInkCopy').addEventListener('click',()=>copyAnnotation());
   $('pageInkPaste').addEventListener('click',pasteAnnotation);
   document.addEventListener('keydown',e=>{
-    if(!active||e.target.matches?.('input,select,[contenteditable="true"]'))return;
+    if(!active||e.defaultPrevented||e.isComposing||e.target.closest?.('input,textarea,select,[contenteditable="true"]')||document.querySelector('dialog[open]'))return;
+    if(isItemDeleteKey(e)&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){
+      const item=selectedItem();if(!item||gesture||!canEdit())return;
+      consumeItemDelete(e);selected=null;commit(marks().filter(m=>m!==item.mark));showStatus('Annotation removed. Undo is available.');return;
+    }
     if((e.ctrlKey||e.metaKey)&&!e.altKey){
       const key=e.key.toLowerCase();
       if((key==='c'||key==='x')&&copyAnnotation(null,key==='x')){e.preventDefault();e.stopImmediatePropagation();return;}

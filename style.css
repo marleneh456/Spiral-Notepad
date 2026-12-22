@@ -2,6 +2,8 @@
 :root {
   color-scheme: light;
   --row: 32px;
+  --rule-offset: 5px;
+  --rule-thickness: 1px;
   --paper: #fbfaf6;
   --rule: #bdc5c9;
   --ink: #243449;
@@ -32,7 +34,7 @@ button:focus-visible { outline: 2px solid #476e91; outline-offset: 3px; }
 #heading { display: block; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font: 600 clamp(24px, 5vw, 36px)/1.25 Georgia, serif; color: var(--ink); text-align: center; padding: 8px 0; }
 #heading::placeholder { color: #8a9299; opacity: 1; }
 .ruled-paper {
-  background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - 5px), var(--rule) calc(var(--row) - 5px), var(--rule) calc(var(--row) - 4px), transparent calc(var(--row) - 4px), transparent var(--row));
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - var(--rule-offset)), var(--rule) calc(var(--row) - var(--rule-offset)), var(--rule) calc(var(--row) - var(--rule-offset) + var(--rule-thickness)), transparent calc(var(--row) - var(--rule-offset) + var(--rule-thickness)), transparent var(--row));
 }
 #notes {
   display: block;
@@ -237,7 +239,6 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #pageIndicator { color:#344454; font-size:13px; font-weight:650; white-space:nowrap; }
 .image-icon { height:21px; flex:none; }
 #notes img { display:inline-block; max-width:100%; max-height:640px; width:auto; height:auto; vertical-align:middle; object-fit:contain; cursor:default; }
-#notes div:has(> img:not([data-image-layout]):only-child) { line-height:0; }
 #notes div > img:only-child { display:block; }
 #notes div[style*="text-align: center"] > img:only-child { margin-inline:auto; }
 #notes div[style*="text-align: right"] > img:only-child { margin-left:auto; }
@@ -258,7 +259,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 .image-size-preview img { display:block; max-width:100%; max-height:100%; object-fit:contain; height:auto; }
 .image-details { color:#647482; font-size:12px; line-height:1.45; margin:9px 0 13px; }
 .image-size-label { display:block; font-size:13px; font-weight:600; margin-bottom:5px; }
-#imageSizeSelect, #customImageWidth, #imageLineNumber { width:100%; min-height:42px; border:1px solid #c6cfd5; border-radius:7px; background:#fff; color:#344454; font:inherit; padding:8px; }
+#imageSizeSelect, #customImageWidth { width:100%; min-height:42px; border:1px solid #c6cfd5; border-radius:7px; background:#fff; color:#344454; font:inherit; padding:8px; }
 .custom-image-width { display:grid; gap:5px; font-size:13px; margin-top:12px; }
 #imageCompression button { margin-top:8px; min-height:36px; }
 #imageSizeError { color:#a34040; font-size:13px; }
@@ -430,8 +431,9 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 /* Keep prose on the notebook's fixed 32px ruling. Mixed inline font metrics
    (including bold, links, and highlighted runs) must not enlarge the line box.
    The enclosing paragraph/list/root supplies the full-height line strut.
-   Keep tables and image-only wrappers on their existing layout paths. */
-#notes :is(p,div,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,[data-text-alignment]):not(table *):not(div:has(> img:not([data-image-layout]):only-child)) {
+   A block picture does not need a zero-height line box: its following
+   editable text and native caret must retain the ordinary ruled line strut. */
+#notes :is(p,div,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,[data-text-alignment]):not(table *) {
   line-height: var(--row) !important;
 }
 #notes :is(span,b,strong,i,em,s,strike,del,u,a,font):not([data-text-alignment]):not(table *) {
@@ -773,7 +775,7 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #notesViewport.ruled-paper { background:none; }
 #notesViewport.ruled-paper::before {
   content:""; position:absolute; inset:0; width:max(100%,var(--rule-width,100%)); pointer-events:none; z-index:-1;
-  background:repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - 5px), var(--rule) calc(var(--row) - 5px), var(--rule) calc(var(--row) - 4px), transparent calc(var(--row) - 4px), transparent var(--row));
+  background:repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--row) - var(--rule-offset)), var(--rule) calc(var(--row) - var(--rule-offset)), var(--rule) calc(var(--row) - var(--rule-offset) + var(--rule-thickness)), transparent calc(var(--row) - var(--rule-offset) + var(--rule-thickness)), transparent var(--row));
   print-color-adjust:exact; -webkit-print-color-adjust:exact;
 }
 
@@ -957,3 +959,38 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 #notes img:not([data-image-layout="front"]):not([data-image-layout="behind"]) {max-height:none; height:auto;}
 #notes img[data-image-layout="inline"] { display:inline-block; max-width:calc(100% - 12px); vertical-align:middle; }
 #notes img[data-image-layout="inline"][data-image-align] {display:inline-block;}
+
+
+/* View-only grid correction. Actual media-block height determines the gap
+   needed to return subsequent native text and carets to the ruled lines.
+   Stale padding is removed when artwork leaves a block. */
+#notes .ruled-flow-padding { padding-bottom:var(--ruled-flow-gap,0px) !important; }
+#notes .ruled-flow-margin { margin-bottom:var(--ruled-flow-gap,0px) !important; }
+/* Match the inline picture line box to whole ruled rows. */
+#notes img.ruled-inline-picture[data-image-layout="inline"] { vertical-align:bottom !important; margin-bottom:var(--ruled-inline-gap,0px) !important; }
+
+/* The straight navy caret is visual only. The browser's native caret is
+   hidden only when an accurately positioned replacement is available. */
+#notes, #heading, textarea, input[type="text"], input[type="url"], input[type="search"] {
+  caret-color:#000080;
+}
+#notes.navy-caret-drawn, #notes.navy-caret-drawn *, #heading.navy-caret-drawn {
+  caret-color:transparent !important;
+}
+#notebook-navy-caret {
+  --navy-caret-color:#000080;
+  position:fixed;
+  z-index:120;
+  pointer-events:none;
+  user-select:none;
+  transform:translateX(-50%);
+  width:3px;
+  background:var(--navy-caret-color);
+  /* Keep the straight navy bar legible against both dark and light artwork. */
+  box-shadow:0 0 0 1px rgba(255,255,255,.95);
+  animation:notebook-caret-blink 1.05s step-end infinite;
+}
+#notebook-navy-caret[hidden] {display:none!important;}
+@keyframes notebook-caret-blink {0%,100% {opacity:1;} 55% {opacity:0;}}
+@media (prefers-reduced-motion:reduce) {#notebook-navy-caret {animation:none;}}
+@media print {#notebook-navy-caret {display:none!important;}}

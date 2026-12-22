@@ -338,7 +338,11 @@
   }
   canvas.addEventListener('pointerdown',e=>beginPointer(e));
   for(const [grip,kind] of [[resizeGrip,'resize'],[rotateGrip,'rotate']])grip.addEventListener('pointerdown',e=>{e.stopPropagation();beginPointer(e,kind);});
-  closeGrip.addEventListener('click',e=>{e.stopPropagation();if(busy||pointer!==null||!selection||tool!=='move')return;const i=selection.i;deselect();objects=objects.filter((_,j)=>j!==i);render();checkpoint();message.textContent='Object deleted. Undo is available.';});
+  function deleteSelectedDrawingObject(){
+    if(busy||pointer!==null||!selection||tool!=='move')return false;
+    const i=selection.i;deselect();objects=objects.filter((_,j)=>j!==i);render();checkpoint();message.textContent='Object deleted. Undo is available.';return true;
+  }
+  closeGrip.addEventListener('click',e=>{e.stopPropagation();deleteSelectedDrawingObject();});
   canvas.addEventListener('pointermove',e=>{
     if(pointer!==e.pointerId||!gesture)return;
     e.preventDefault();
@@ -521,7 +525,9 @@
   $('drawingCopy').addEventListener('click',()=>copyCanvas());
   $('drawingPaste').addEventListener('click',()=>pasteIntoCanvas());
   dialog.addEventListener('keydown',e=>{
-    if(!e.ctrlKey&&!e.metaKey||e.altKey||e.target.matches('input,select'))return;
+    if(e.defaultPrevented||e.isComposing||e.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+    if(isItemDeleteKey(e)&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){if(deleteSelectedDrawingObject())consumeItemDelete(e);return;}
+    if(!e.ctrlKey&&!e.metaKey||e.altKey)return;
     const key=e.key.toLowerCase();
     if(key==='z'||key==='y'){e.preventDefault();step(key==='y'||e.shiftKey?1:-1);}
     if(key==='c'){e.preventDefault();copyCanvas();}

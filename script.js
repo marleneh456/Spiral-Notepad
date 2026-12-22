@@ -165,7 +165,7 @@ function configureSubjects(){
   });
 }
 let savedRange = null, dialogType = '';
-let editorHold = null, editorTarget = 'notes', pendingTouchEditor = null, lastImagePaperLine=null;
+let editorHold = null, editorTarget = 'notes', pendingTouchEditor = null;
 const escapeHTML = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function validURL(s) { return /^(https?:\/\/|mailto:)/i.test(s.trim()); }
 // Internal links are restricted to a tab and a persistent sheet identity,
@@ -498,6 +498,10 @@ function sanitizeHeaderMedia(value){
 }
 function cleanHTML(html, exported=false) {
   const template = document.createElement('template'); template.innerHTML = html;
+  // Cursor bookmarks are transient, never saved or copied to another page.
+  const comments=document.createTreeWalker(template.content,NodeFilter.SHOW_COMMENT),temporary=[];
+  let comment;while((comment=comments.nextNode()))if(comment.data==='spiral-image-insertion-caret')temporary.push(comment);
+  for(const node of temporary)node.remove();
   const allowed = new Set('DIV P BR B STRONG I EM S STRIKE DEL U SPAN FONT H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE A TABLE THEAD TBODY TFOOT TR TH TD IMG'.split(' '));
   for (const el of [...template.content.querySelectorAll('*')]) {
     if (['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG'].includes(el.tagName)) { el.remove(); continue; }
@@ -634,7 +638,7 @@ function loadPage(page,saveOnLoad=true) {
   globalThis.NotebookArtworkMove?.cancel();
   globalThis.NotebookArtworkResize?.cancel();
   hideLinkPreview();
-  releaseEditorHold();editorTarget='notes';pendingTouchEditor=null;lastImagePaperLine=null;
+  releaseEditorHold();editorTarget='notes';pendingTouchEditor=null;
   selectImage(null);
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
@@ -737,27 +741,107 @@ async function drainScheduledWrites(){
   while(autoSaveQueued||saveWorker){if(autoSaveQueued)await save(false,false);else await saveWorker;}
 }
 async function flushSaves(){await drainScheduledWrites();if(unsavedSubject&&!deletedHere)throw Error('This window has unsaved changes. Download your pages and resolve the local storage warning first.');}
+// A flow image can be fractional in height, have an extra text line, or be
+// inside a formatted paragraph. Align the *actual block bottom* to the paper's
+// grid, not the image height. Otherwise the next native text caret drifts
+// progressively farther from the ruled lines.
+function ruledFlowGap(bottom,origin,step){
+  const distance=bottom-origin;
+  if(!Number.isFinite(distance)||!Number.isFinite(step)||step<=0)return 0;
+  const remainder=((distance%step)+step)%step;
+  return remainder<.05||step-remainder<.05?0:step-remainder;
+}
+const ruledFlowBlocks=new Map(),ruledInlineImages=new Set();
+function syncInlinePictureRows(step){
+  // A tall inline picture expands its native line box. Round that actual box
+  // to whole paper rows so subsequent text (even in the same paragraph or
+  // directly in #notes) doesn't drift between the ruled lines.
+  const inline=new Set([...notes.querySelectorAll('img')].filter(img=>imagePlacement(img)==='inline'&&fixedImageTop(img)===null&&!img.closest('table')));
+  for(const img of ruledInlineImages){if(!inline.has(img)){img.classList.remove('ruled-inline-picture');img.style.removeProperty('--ruled-inline-gap');ruledInlineImages.delete(img);}}
+  for(const img of inline){
+    img.classList.add('ruled-inline-picture');
+    const b=img.getBoundingClientRect(),height=img.style.transform?(img.offsetHeight||b.height):b.height;
+    const gap=height>0?ruledFlowGap(height,0,step):0;
+    const value=gap+'px';
+    if(img.style.getPropertyValue('--ruled-inline-gap')!==value)img.style.setProperty('--ruled-inline-gap',value);
+    ruledInlineImages.add(img);
+  }
+}
+function clearRuledFlowBlock(el){
+  el.classList.remove('ruled-flow-padding','ruled-flow-margin');
+  el.style.removeProperty('--ruled-flow-gap');
+}
+function syncRuledFlowGrid(step){
+  syncInlinePictureRows(step);
+  const targets=new Map();
+  // Remove legacy image padding, including on blank lines that used to hold
+  // an image. It was the source of drift after removing or relocating a photo.
+  // No editable-text formatting tool sets vertical padding on these DIVs.
+  for(const div of notes.querySelectorAll('div[style]')){
+    if(div.style.paddingBottom)div.style.removeProperty('padding-bottom');
+  }
+  for(const table of notes.querySelectorAll('table')){
+    if(!table.parentElement.closest('table')){
+      // Previous versions set this generated margin inline.
+      if(table.style.marginBottom)table.style.removeProperty('margin-bottom');
+      targets.set(table,'margin');
+    }
+  }
+  for(const img of notes.querySelectorAll('img')){
+    const placement=imagePlacement(img);
+    if(overlayPlacement(placement)||fixedImageTop(img)!==null||img.closest('table'))continue;
+    if(img.parentElement===notes){
+      if(placement==='block')targets.set(img,'margin');
+      continue;
+    }
+    // Use the nearest true line-owning block, including formatted fragments,
+    // paragraphs and list items. Whitespace/BRs/formatting in the same block
+    // must be counted rather than assuming the image is the only child.
+    let owner=img.parentElement;
+    while(owner&&owner!==notes&&!owner.matches('div,p,li,blockquote,h1,h2,h3,h4,h5,h6,[data-text-alignment]'))owner=owner.parentElement;
+    if(owner&&owner!==notes){
+      targets.set(owner,'padding');
+      // A legacy block may hold both a picture and the user's next words.
+      // Padding the whole block is too late: align the picture's own bottom
+      // before any following text in that same block.
+      if(placement==='block'&&(owner.textContent?.trim()||owner.querySelectorAll('img,br').length>1))targets.set(img,'margin');
+    }else if(placement==='block')targets.set(img,'margin');
+  }
+  // Clean up previous view-only gaps when an image changes layout, is deleted,
+  // is moved, or the active page changes. Never leave padding on a plain line.
+  for(const [el,mode] of ruledFlowBlocks){
+    if(!targets.has(el)||targets.get(el)!==mode){clearRuledFlowBlock(el);ruledFlowBlocks.delete(el);}
+  }
+  // Split/duplicated markup can copy a view-only class before it has been
+  // tracked. Remove gaps from every orphaned or untracked clone as well.
+  for(const el of notes.querySelectorAll('.ruled-flow-padding,.ruled-flow-margin')){
+    if(!targets.has(el)||ruledFlowBlocks.get(el)!==targets.get(el))clearRuledFlowBlock(el);
+  }
+  const viewport=notes.parentElement;
+  const origin=viewport?.id==='notesViewport'?viewport.getBoundingClientRect().top+(viewport.clientTop||0):notes.getBoundingClientRect().top;
+  // Inner blocks must settle first, then their containing block, then later
+  // siblings. This also handles table margins nested in a formatted paragraph.
+  const ordered=[...targets].sort(([a],[b])=>a===b?0:a.contains(b)?1:b.contains(a)?-1:(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)?-1:1);
+  for(const [el,mode] of ordered){
+    const cssClass=mode==='padding'?'ruled-flow-padding':'ruled-flow-margin';
+    const prior=ruledFlowBlocks.get(el)===mode?(parseFloat(el.style.getPropertyValue('--ruled-flow-gap'))||0):0;
+    if(!el.classList.contains(cssClass))el.classList.add(cssClass);
+    const box=el.getBoundingClientRect();
+    // Padding is part of the measured border box; margins are not. Subtract
+    // our own previous contribution so repeated layout calls are idempotent.
+    const baseBottom=box.bottom-(mode==='padding'?prior:0);
+    const gap=box.height>0?ruledFlowGap(baseBottom,origin,step):0;
+    if(Math.abs(gap-prior)>.02||!el.style.getPropertyValue('--ruled-flow-gap'))el.style.setProperty('--ruled-flow-gap',gap+'px');
+    ruledFlowBlocks.set(el,mode);
+  }
+}
 function layout({header=true,checkTables=true}={}) {
   refreshListAlignment(notes);
   refreshViewImageWidths();
   if(header)refreshHeaderHighlight();
   refreshNotesOverflow(checkTables);
   const step = parseFloat(getComputedStyle(notes).lineHeight) || 32;
-  for(const img of notes.querySelectorAll('img')){const wrapper=img.parentElement;if(wrapper!==notes&&wrapper.tagName==='DIV'&&wrapper.childNodes.length===1){const h=imageRotation(img)?img.offsetHeight:img.getBoundingClientRect().height;const pad=imagePlacement(img)==='block'?Math.max(0,Math.ceil(h/step)*step-h):0;if(Math.abs(parseFloat(wrapper.style.paddingBottom||'0')-pad)>.1)wrapper.style.paddingBottom=pad+'px';}}
-
-  // A table's own bottom margin is outside its bounding rectangle.
-  // Measure in document order, updating each margin only if it changed;
-  // resetting every margin first forces multiple expensive reflows.
-  const tables=[...notes.querySelectorAll('table')].filter(t=>!t.parentElement.closest('table'));
-  if(tables.length){
-    const origin=notes.getBoundingClientRect().top;
-    for(const table of tables){
-      const bottom=table.getBoundingClientRect().bottom-origin;
-      const remainder=((bottom%step)+step)%step;
-      const gap=remainder<.02||step-remainder<.02?0:step-remainder;
-      if(!table.style.marginBottom||Math.abs((parseFloat(table.style.marginBottom)||0)-gap)>.02)table.style.marginBottom=gap+'px';
-    }
-  }
+  syncRuledFlowGrid(step);
 
   // Give absolute images at the end of a page enough room to remain visible.
   if(notes.style.minHeight)notes.style.minHeight='';
@@ -781,6 +865,7 @@ function layout({header=true,checkTables=true}={}) {
   while (binding.childElementCount < needed) {
     const ring = document.createElement('span'); ring.className = 'ring'; ring.style.top = `${12 + binding.childElementCount * step}px`; binding.appendChild(ring);
   }
+  globalThis.NotebookCaret?.refresh();
 }
 function updateWordCount(){
   const n=notes.innerText.trim().match(/\S+/gu)?.length||0,label=`${n} ${n===1?'word':'words'}`;
@@ -853,12 +938,81 @@ function holdIsCurrent(){return !!editorHold&&editorHold.sheet===activeSheet();}
 function headerIsTarget(){return document.activeElement===heading||(holdIsCurrent()&&editorHold.target==='header');}
 // Remember the target before a file picker or modal steals native selection.
 // The header title is preserved; artwork is inserted into its own area.
+// A Range is live: the browser can move its endpoints if a page is
+// rerendered. Freeze the real caret/selection before opening a file picker,
+// and reject a changed destination rather than guessing another paper line.
+function freezeImageCaret(range){
+  if(!inNotes(range))return null;
+  const endpoint=(node,offset)=>({
+    node,offset,parent:node.parentNode,
+    text:node.nodeType===3?node.data:null,
+    before:node.nodeType===3?null:node.childNodes[offset-1]||null,
+    after:node.nodeType===3?null:node.childNodes[offset]||null
+  });
+  return {sheet:activeSheet(),start:endpoint(range.startContainer,range.startOffset),end:endpoint(range.endContainer,range.endOffset)};
+}
+function restoreImageCaret(caret){
+  if(!caret||caret.sheet!==activeSheet())return null;
+  const valid=({node,offset,parent,text,before,after})=>notes.contains(node)&&node.parentNode===parent&&
+    (node.nodeType===3?node.data===text&&offset<=node.length:
+      offset<=node.childNodes.length&&(node.childNodes[offset-1]||null)===before&&(node.childNodes[offset]||null)===after);
+  if(!valid(caret.start)||!valid(caret.end))return null;
+  const r=document.createRange();
+  r.setStart(caret.start.node,caret.start.offset);r.setEnd(caret.end.node,caret.end.offset);
+  return inNotes(r)?r:null;
+}
+// Pin the exact browser insertion point in the live editable document before
+// focus is transferred. Invisible DOM comments do not occupy a ruled line,
+// alter formatting, or depend on character counts (multiple blank lines
+// have exactly the same character count).
+function pinImageCaret(range){
+  if(!inNotes(range))return null;
+  const start=document.createComment('spiral-image-insertion-caret');
+  const end=range.collapsed?start:document.createComment('spiral-image-insertion-caret');
+  if(end!==start){const last=range.cloneRange();last.collapse(false);last.insertNode(end);}
+  const first=range.cloneRange();first.collapse(true);first.insertNode(start);
+  return {sheet:activeSheet(),start,end};
+}
+function imageBookmarkRange(bookmark){
+  if(!bookmark||bookmark.sheet!==activeSheet()||!notes.contains(bookmark.start)||!notes.contains(bookmark.end))return null;
+  const r=document.createRange();r.setStartBefore(bookmark.start);
+  if(bookmark.end!==bookmark.start)r.setEndBefore(bookmark.end);else r.collapse(true);
+  return inNotes(r)?r:null;
+}
+function takeImageBookmark(bookmark){
+  const exact=imageBookmarkRange(bookmark);
+  if(bookmark){bookmark.start.remove();if(bookmark.end!==bookmark.start)bookmark.end.remove();}
+  return exact;
+}
+function discardImageBookmark(target,restore=false){
+  if(!target?.bookmark)return;
+  const exact=takeImageBookmark(target.bookmark);target.bookmark=null;
+  if(restore&&exact){savedRange=exact;restoreSelection();}
+}
 function artworkTarget(){
-  const header=!!globalThis.NotebookHeaderMedia?.selected()||headerIsTarget()||(editorTarget==='header'&&!notes.contains(document.activeElement));
   capture();
+  const bodyTarget=notes.contains(document.activeElement)||(holdIsCurrent()&&editorHold.target==='notes');
+  const header=!bodyTarget&&(!!globalThis.NotebookHeaderMedia?.selected()||headerIsTarget()||editorTarget==='header');
   const range=!header&&inNotes(savedRange)?savedRange.cloneRange():null;
-  const row=!header?(!range||range.collapsed)&&lastImagePaperLine?.sheet===activeSheet()?lastImagePaperLine.row:imagePaperRow(range):null;
-  return {sheet:activeSheet(),header,headerAnchorLeft:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerStart:undefined)??heading.selectionStart??0:null,headerAnchor:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerEnd:undefined)??heading.selectionEnd??(heading.value||'').length:null,range,imageLine:row===null?null:row+1};
+  return {sheet:activeSheet(),header,headerAnchorLeft:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerStart:undefined)??heading.selectionStart??0:null,headerAnchor:header?(holdIsCurrent()&&editorHold.target==='header'?editorHold.headerEnd:undefined)??heading.selectionEnd??(heading.value||'').length:null,range,caret:header?null:freezeImageCaret(range)};
+}
+function imageCursorTarget(range=undefined){
+  const target=artworkTarget();
+  if(range===undefined&&notes.contains(document.activeElement)){
+    const selection=window.getSelection();
+    if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))range=selection.getRangeAt(0);
+  }
+  if(range!==undefined){
+    target.header=false;target.range=inNotes(range)?range.cloneRange():null;
+    target.caret=freezeImageCaret(target.range);
+  }
+  return target;
+}
+function pinImageTarget(target){
+  if(target.header)return target;
+  const range=restoreImageCaret(target.caret);
+  target.bookmark=pinImageCaret(range);
+  return target;
 }
 function editorRange(){
   if(holdIsCurrent())return inNotes(savedRange)?savedRange:null;
@@ -898,20 +1052,87 @@ function restoreSelection() {
 // instead, so both typing and every kind of paste have a valid insertion point.
 let paperTap=null;
 function plainBlankPaperLine(el){
-  return el?.parentElement===notes&&el.matches('div,p')&&
+  return el?.parentElement===notes&&el.matches?.('div,p')&&
     !el.textContent.replace(/[\u200b\ufeff]/g,'').trim()&&
     !/[\r\n]/.test(el.textContent)&&el.querySelectorAll('br').length<=1&&
     !el.querySelector('img,table,ul,ol,div,p,blockquote,[data-text-alignment]');
 }
-function focusPaperLine(line){
+// A side click on a block image or table represents a real DOM boundary
+// before/after that object. Keep it at that boundary; don't create another
+// paragraph or move focus to a line above/below simply to show the caret.
+function standaloneMediaBlock(node){
+  if(node?.nodeType!==1||node.parentElement!==notes)return null;
+  if(node.matches('table'))return {block:node,media:node};
+  let media=node.matches('img')?node:null;
+  // Pasted tables can live in an otherwise empty DIV, but their cell text
+  // must not disqualify them as an object with an exterior edge.
+  if(!media&&node.matches('div,p')){
+    const content=[...node.childNodes].filter(n=>n.nodeType!==8&&!(n.nodeType===3&&!n.textContent.trim()));
+    if(content.length===1&&content[0].nodeType===1&&content[0].matches('table'))return {block:node,media:content[0]};
+  }
+  if(!media&&node.matches('div,p')&&!node.textContent.replace(/[\u200b\ufeff]/g,'').trim()&&!node.querySelector('ul,ol,div,p,blockquote')){
+    const items=node.querySelectorAll('img,table');
+    if(items.length===1)media=items[0];
+  }
+  if(!media)return null;
+  if(media.matches('table'))return {block:node,media};
+  return imagePlacement(media)==='block'&&fixedImageTop(media)===null?{block:node,media}:null;
+}
+function mediaBoundaryRange(range){
+  if(!inNotes(range)||!range.collapsed||cellAt(range.startContainer))return null;
+  let node=range.startContainer,offset=range.startOffset;
+  if(node.nodeType===3){
+    if(node.length)return null;
+    offset=[...node.parentNode.childNodes].indexOf(node);node=node.parentNode;
+  }
+  if(node===notes){
+    const previous=standaloneMediaBlock(node.childNodes[offset-1]),next=standaloneMediaBlock(node.childNodes[offset]);
+    return previous?{...previous,after:true}:next?{...next,after:false}:null;
+  }
+  let top=node;
+  while(top&&top.parentElement!==notes)top=top.parentElement;
+  const item=standaloneMediaBlock(top);
+  if(!item||item.media.matches('table')&&item.media.contains(node)&&node!==top)return null;
+  const edge=document.createRange();edge.setStartAfter(item.media);edge.collapse(true);
+  return {...item,after:node===item.media||range.compareBoundaryPoints(Range.START_TO_START,edge)>=0};
+}
+function mediaEdgeAtPoint(x,y){
+  const root=notes.getBoundingClientRect();
+  if(x<root.left||x>root.right)return null;
+  let closest=null,distance=Infinity;
+  for(const node of notes.children){
+    const item=standaloneMediaBlock(node);if(!item)continue;
+    const b=item.media.getBoundingClientRect();
+    if(b.width<=0||b.height<=0||y<b.top||y>b.bottom||x>b.left&&x<b.right)continue;
+    const after=x>=b.right, gap=after?x-b.right:b.left-x;
+    if(gap<distance){closest={...item,after};distance=gap;}
+  }
+  return closest;
+}
+function focusMediaEdge(item,after,y){
+  if(!item||!notes.contains(item.block)||!notes.contains(item.media))return false;
+  const range=document.createRange();
+  if(after)range.setStartAfter(item.block);else range.setStartBefore(item.block);
+  range.collapse(true);
+  clearTableSelection();selectImage(null);closeTableMenu();focusPaperRange(range);
+  // Store the clicked row only as a visual preference, bound to this exact
+  // collapsed selection. Image insertion, paste and keyboard actions use
+  // the real Range, not a floating screen coordinate.
+  globalThis.NotebookCaret?.setMediaEdge(item.media,range,after,y);
+  return true;
+}
+function focusPaperRange(range){
   releaseEditorHold();editorTarget='notes';activeCell=null;
   notes.focus({preventScroll:true});
-  const range=document.createRange();range.selectNodeContents(line);range.collapse(true);
   const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
   savedRange=range.cloneRange();updateTools();
 }
+function focusPaperLine(line){
+  const range=document.createRange();range.selectNodeContents(line);range.collapse(true);
+  focusPaperRange(range);
+}
 notes.addEventListener('pointerdown',e=>{
-  paperTap=null;lastImagePaperLine=null;
+  paperTap=null;
   if(!e.isPrimary||e.button!==0||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||
      e.target.closest?.('img,table,ul,ol,a')||
      $('pageInkToggle').getAttribute('aria-pressed')==='true')return;
@@ -926,57 +1147,63 @@ notes.addEventListener('click',e=>{
   const tap=paperTap;paperTap=null;
   if(!tap||tap.moved||tap.sheet!==activeSheet()||e.detail>1||e.defaultPrevented||
      !storageReady||syncApplying||externalChange||deletedHere||!notes.isContentEditable||
-     selectedCells.length||e.target.closest?.('img,table,ul,ol,a')||
+     e.target.closest?.('img,table,ul,ol,a')||
      $('pageInkToggle').getAttribute('aria-pressed')==='true')return;
+  // A plain tap outside a table also releases a stale touch cell selection.
+  if(selectedCells.length)clearTableSelection();
   const sel=window.getSelection();
-  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))&&!sel.isCollapsed)return;
   const rect=notes.getBoundingClientRect();
+  // A deliberate click in an exterior object margin takes precedence over
+  // the browser selecting the whole picture/table or a nearby line.
+  const clickedEdge=mediaEdgeAtPoint(e.clientX,rect.top+tap.localY);
+  if(clickedEdge&&focusMediaEdge(clickedEdge,clickedEdge.after,rect.top+tap.localY))return;
+  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))&&!sel.isCollapsed)return;
   const step=parseFloat(getComputedStyle(notes).lineHeight)||32;
   // Use paper-relative coordinates rather than viewport coordinates; opening
   // a touch keyboard or scrolling the page can move the notebook on screen.
   const row=Math.floor(tap.localY/step);
   if(row<0||tap.localY>=rect.height||row>1000)return;
-  lastImagePaperLine={sheet:activeSheet(),row};
-  // If the native caret already belongs to the clicked row, leave its exact
-  // horizontal position and any active formatting untouched.
-  if(sel?.rangeCount&&inNotes(sel.getRangeAt(0))){
-    const bounds=sel.getRangeAt(0).getBoundingClientRect();
-    if(bounds.height&&Math.floor((bounds.top+bounds.height/2-rect.top)/step)===row){capture();return;}
-  }
+  // A real blank paragraph is an unambiguous click target even when
+  // the browser draws its caret in another paragraph.
   const clicked=e.target.closest?.('div,p');
   if(plainBlankPaperLine(clicked)){focusPaperLine(clicked);return;}
-  if(e.target!==notes)return;
-  // Empty real paragraphs sometimes report the root as the hit target (e.g.
-  // when their text is centered). Prefer an existing row to adding another.
-  for(const child of notes.children){
-    if(!plainBlankPaperLine(child))continue;
-    const b=child.getBoundingClientRect();
-    if(tap.localY>=b.top-rect.top&&tap.localY<b.bottom-rect.top){focusPaperLine(child);return;}
+  const native=sel?.rangeCount&&inNotes(sel.getRangeAt(0))?sel.getRangeAt(0):null;
+  // Keep the native caret's precise character offset when the user clicks
+  // within existing text, including a wrapped paragraph.
+  if(e.target!==notes&&native){
+    const b=native.getBoundingClientRect();
+    if(b.height&&imageRowFromBox(b,rect,step)===row){capture();return;}
+    // Empty paragraphs nested inside formatted blocks can be hit when
+    // native caret geometry reports the previous line. Prefer the real row
+    // in that case, but keep ordinary text clicks as native character clicks.
+    if(e.target.textContent?.trim()){capture();return;}
   }
-  // Only create rows in unoccupied paper below the content. The first new
-  // paragraph tells us the actual next flow position, including wrapped text,
-  // tables and their grid spacing, without counting absolutely positioned art.
-  // Remove the probe if the user actually clicked within existing content.
-  const created=[];
-  let line=tableBlankLine();notes.append(line);created.push(line);
-  let next=Math.round((line.getBoundingClientRect().top-rect.top)/step);
-  if(next>row){line.remove();return;}
-  while(next<row&&created.length<=1000){
-    line=tableBlankLine();notes.append(line);created.push(line);
-    const n=Math.round((line.getBoundingClientRect().top-rect.top)/step);
-    if(n<=next||n>row){created.forEach(el=>el.remove());return;}
-    next=n;
+  // Empty root-space clicks can be incorrectly mapped to the last real
+  // paragraph. Resolve that physical row NOW, while the caret is being placed.
+  // The image picker never resolves a row or reads new coordinates afterward.
+  if(native){
+    const bounds=native.getBoundingClientRect();
+    if(bounds.height&&imageRowFromBox(bounds,rect,step)===row){capture();return;}
   }
-  if(next!==row){created.forEach(el=>el.remove());return;}
-  focusPaperLine(line);layout();
-  // The actual edit/paste will save these blank paragraphs with the content.
+  const exact=rangeAtImagePaperRow(row,native);
+  if(exact){focusPaperRange(exact);markPageHTMLDirty();layout();}
+  else if(native)capture();
 },false);
+notes.addEventListener('keyup',e=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||selectedImage||selectedCells.length||e.isComposing||document.activeElement!==notes)return;
+  const selection=window.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):null;
+  const boundary=mediaBoundaryRange(range);
+  // Keyboard movement is allowed to land at a real object boundary, too.
+  // Never change its range or scroll it into the next paragraph.
+  if(boundary)globalThis.NotebookCaret?.setMediaEdge(boundary.media,range,boundary.after);
+});
 // Pointer capture phase runs before the browser transfers focus. Touch taps
 // use native click activation; mouse-only formatting buttons may retain focus.
 document.addEventListener('pointerdown',e=>{
   if(!e.isPrimary)return;
   if(e.target===heading||notes.contains(e.target)){
     releaseEditorHold();editorTarget=e.target===heading?'header':'notes';
+    if(editorTarget==='notes'&&globalThis.NotebookHeaderMedia?.selected())globalThis.NotebookHeaderMedia.selectAt(-1);
   }else {holdEditorSelection();pendingTouchEditor=null;}
 },true);
 document.addEventListener('focusin',e=>{
@@ -984,8 +1211,8 @@ document.addEventListener('focusin',e=>{
   else if(e.target.closest?.('.toolbox, #tableMenu, #selectionActions, .notebook-overflow-bar, #backToTop, dialog'))holdEditorSelection();
 });
 for(const el of [notes,heading]){
-  el.addEventListener('keydown',e=>{if(!e.ctrlKey&&!e.metaKey&&!['Shift','Control','Alt','Meta'].includes(e.key))lastImagePaperLine=null;releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
-  el.addEventListener('input',()=>{lastImagePaperLine=null;releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
+  el.addEventListener('keydown',e=>{releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
+  el.addEventListener('input',()=>{releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
 }
 const textAlignCommands = {justifyLeft:'left', justifyCenter:'center', justifyRight:'right'};
 const textBlockSelector = 'div,p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,[data-text-alignment]';
@@ -993,6 +1220,72 @@ function textBlock(node) {
   const el = node.nodeType === 1 ? node : node.parentElement;
   const block = el?.closest(textBlockSelector);
   return block && notes.contains(block) ? block : notes;
+}
+// Ctrl+A is deliberately scoped to the editable notebook page. It includes
+// image nodes and empty ruled lines, not just the currently selected text run.
+function isFullNotebookRange(range){
+  return inNotes(range)&&!range.collapsed&&range.startContainer===notes&&range.startOffset===0&&range.endContainer===notes&&range.endOffset===notes.childNodes.length;
+}
+function selectNotebookPage(){
+  if(!storageReady||syncApplying||externalChange||deletedHere||!notes.isContentEditable)return false;
+  globalThis.NotebookArtworkMove?.cancel();globalThis.NotebookArtworkResize?.cancel();
+  globalThis.NotebookHeaderMedia?.selectAt(-1);selectImage(null);clearTableSelection();closeTableMenu();
+  releaseEditorHold();editorTarget='notes';pendingTouchEditor=null;activeCell=null;
+  notes.focus({preventScroll:true});const r=document.createRange();r.selectNodeContents(notes);
+  const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);savedRange=r.cloneRange();
+  refreshSelectionActions();updateTools();return true;
+}
+const wholePageBlockSelector='div,p,h1,h2,h3,h4,h5,h6,blockquote,ul,ol,li,td,th,[data-text-alignment]';
+function isPageAlignmentBoundary(node){
+  if(node.nodeType!==1)return false;
+  if(node.matches('img'))return imagePlacement(node)!=='inline';
+  return node.matches(wholePageBlockSelector+',table,thead,tbody,tfoot,tr');
+}
+function alignWholeNotebookPage(alignment){
+  // Raw text, BRs and inline formatting directly under the editor need a
+  // persistent block; CSS on the editor root alone disappears on reload.
+  let group=[];
+  const flush=()=>{
+    if(!group.length)return;
+    const block=document.createElement('div');block.style.textAlign=alignment;
+    notes.insertBefore(block,group[0]);for(const n of group)block.append(n);group=[];
+  };
+  for(const node of [...notes.childNodes]){
+    if(isPageAlignmentBoundary(node))flush();else group.push(node);
+  }
+  flush();
+  // Re-align existing blocks in place without splitting text, changing font
+  // styles, rebuilding tables, or discarding list/checklist state.
+  for(const el of notes.querySelectorAll(wholePageBlockSelector+',[style],[align]')){
+    if(el.matches('img,table,thead,tbody,tfoot,tr'))continue;
+    if(fragmentAlignment(el))setFragmentAlignment(el,alignment);
+    else if(el.matches(wholePageBlockSelector)||explicitAlignment(el))el.style.textAlign=alignment;
+  }
+  for(const img of notes.querySelectorAll('img')){
+    const placement=imagePlacement(img);
+    // Next-to-text images remain beside their words; centering the enclosing
+    // paragraph aligns the complete inline group rather than detaching it.
+    if(placement==='inline')continue;
+    if(placement==='wrap-left'||placement==='wrap-right'){
+      setImagePlacement(img,alignment==='center'?'block':'wrap-'+alignment);
+    }
+    // Separate pictures align to the page/cell, including existing free
+    // overlays, while width, rotation, vertical position and front/back
+    // layer remain intact.
+    setImageAlignment(img,alignment);
+  }
+  selectNotebookPage();changed();
+}
+function wholeNotebookAlignmentValues(){
+  const clean=n=>getComputedStyle(n).textAlign.replace(/^-(webkit|moz)-/,'');
+  const values=[...notes.querySelectorAll(wholePageBlockSelector)].map(clean);
+  for(const img of notes.querySelectorAll('img')){
+    const placement=imagePlacement(img);
+    values.push(placement==='inline'?clean(img.parentElement):imageAlignment(img)||clean(img.parentElement));
+  }
+  // Untouched raw editor text still uses the root's formatting until aligned.
+  if([...notes.childNodes].some(n=>n.nodeType===3&&n.data.trim()||n.nodeType===1&&!isPageAlignmentBoundary(n)&&!n.matches('img,br')))values.push(clean(notes));
+  return values.length?values:[clean(notes)];
 }
 // Each selected run belongs to its own paragraph, list item, cell or existing
 // alignment fragment. Never move unselected text or the surrounding structure.
@@ -1278,7 +1571,7 @@ function updateTools() {
   const runs = range.collapsed ? [] : selectedTextRuns(range);
   const nodes = runs.length ? runs.map(r=>r.first.parentElement) : [(range.startContainer.nodeType===1?range.startContainer:range.startContainer.parentElement)];
   const context=formattingSelection(),parts=formattingParts(context);
-  const alignment = (context.cells.length?context.cells:nodes).map(n=>getComputedStyle(n).textAlign.replace(/^-(webkit|moz)-/,''));
+  const alignment = !context.cells.length&&isFullNotebookRange(range)?wholeNotebookAlignmentValues():(context.cells.length?context.cells:nodes).map(n=>getComputedStyle(n).textAlign.replace(/^-(webkit|moz)-/,''));
   const listDetails={plain:false},listItems=itemsInListSelection(range,listDetails);
   const checklist=!listDetails.plain&&listItems.length>0&&listItems.every(item=>item.hasAttribute('data-checklist'));
   for (const b of document.querySelectorAll('[data-command]')) {
@@ -1293,6 +1586,9 @@ function updateTools() {
 function command(name, value = null) {
   if(headerIsTarget() && (listCommands.has(name)||headerCommand(name)))return;
   const ctx=formattingSelection();
+  if(textAlignCommands[name]&&isFullNotebookRange(ctx.range)){
+    alignWholeNotebookPage(textAlignCommands[name]);return;
+  }
   if(inlineStyleCommands.has(name)&&applyInlineStyle(name,ctx))return;
   if(applyCellCommand(name,value,ctx))return;
   if (name === 'indent' || name === 'outdent') { restoreSelection(); changeTextIndent(name === 'outdent'); return; }
@@ -2748,7 +3044,8 @@ function besideGeometry(img,range,alignment,ratio,preferredTop=null,requestedWid
   const margins=getComputedStyle(notes),left=Math.min(root.width/2,parseFloat(margins.paddingLeft)||0),right=Math.max(left,root.width-(parseFloat(margins.paddingRight)||0));
   const area={left,right,bottom:root.height};
   const wanted=root.width*(requestedWidth??imageWidth(img)??25)*notebookViewScale()/100,aspect=Math.max(.05,Math.min(100,ratio||1));
-  const anchor=lineRect?.height?(alignment==='next-text-left'?lineRect.left:lineRect.right)-root.left:alignment==='next-text-left'?area.left:area.right;
+  const existingX=imageNumber(img,'data-image-x',100);
+  const anchor=lineRect?.height?(alignment==='next-text-left'?lineRect.left:lineRect.right)-root.left:existingX!==null?(existingX/100*root.width+(alignment==='next-text-left'?wanted+4:-4)):alignment==='next-text-left'?area.left:area.right;
   const slot=nextAlignment(alignment)?nextTextSlot(rects,area,anchor,y,wanted,aspect,alignment==='next-text-left'?'left':'right'):besideSlot(rects,area,y,alignment,wanted,aspect);
   if(!slot)return null;
   return {top:Math.round(slot.y),x:Math.round(slot.x/root.width*10000)/100,fit:Math.floor(slot.width/root.width*10000)/100};
@@ -2767,7 +3064,11 @@ function refreshBesideArtwork(){
   for(const img of notes.querySelectorAll(':scope > img[data-image-x]')){
     if(!besideAlignment(imageAlignment(img)))continue;
     const ratio=imageNumber(img,'data-image-ratio',100)||img.naturalWidth/Math.max(1,img.naturalHeight)||1;
-    const range=rememberedImageRange(img);
+    let range=rememberedImageRange(img);
+    if(range?.collapsed){
+      const step=parseFloat(getComputedStyle(notes).lineHeight)||32;
+      if(imagePaperRow(range)!==Math.max(0,Math.floor((fixedImageTop(img)??0)/step)))range=null;
+    }
     const slot=besideGeometry(img,range,imageAlignment(img),ratio,fixedImageTop(img));
     applyImagePlacementStyle(img);
     if(slot){
@@ -2808,7 +3109,9 @@ function refreshPageAlignedArtwork(){
 // space for the image and automatically pushes subsequent text downward.
 function flowImageAnchor(img,preferred=null){
   const remembered=rememberedImageRange(img);
-  if(remembered&&inNotes(remembered))return remembered;
+  // Character counts do not distinguish blank paragraphs. Keep an existing
+  // flowing picture at its own DOM location unless real text was selected.
+  if(remembered&&inNotes(remembered)&&!remembered.collapsed)return remembered;
   if(fixedImageTop(img)===null&&notes.contains(img)){
     const r=document.createRange();r.setStartBefore(img);r.collapse(true);return r;
   }
@@ -2832,8 +3135,8 @@ function detachFlowImage(img){
   else img.remove();
   if(parent?.matches('td,th')&&!parent.childNodes.length)parent.append(document.createElement('br'));
 }
-// The ruled paper can be taller than its editable content. Keep a row
-// number alongside the browser Range and resolve it at the time of insertion.
+// Resolve a physical line only while placing the caret on the paper,
+// or migrating a legacy overlay. New image insertion uses the frozen caret.
 function imagePaperRow(range){
   if(!inNotes(range))return 0;
   const root=notes.getBoundingClientRect(),step=parseFloat(getComputedStyle(notes).lineHeight)||32;
@@ -2899,17 +3202,9 @@ function rangeAtImagePaperRow(row,preferred=null){
   if(current!==row){created.forEach(el=>el.remove());return null;}
   return at(line);
 }
-function trimImageSplitBreak(anchor){
-  // The image block is the line break between the two fragments. Avoid an
-  // extra empty line when the original visual line began after a BR/newline.
-  let n=anchor.lastChild;
-  while(n?.nodeType===1&&n.tagName!=='BR'&&n.lastChild)n=n.lastChild;
-  if(n?.nodeType===1&&n.tagName==='BR')n.remove();
-  else if(n?.nodeType===3&&/\n$/.test(n.data))n.data=n.data.replace(/\n$/,'');
-}
 function insertFlowImage(img,range,placement=imagePlacement(img),alignment=imageAlignment(img)){
-  const r=inNotes(range)?range.cloneRange():document.createRange();
-  if(!inNotes(range)){r.selectNodeContents(notes);r.collapse(false);}
+  if(!inNotes(range))return null;
+  const r=range.cloneRange();
   for(const attr of ['data-image-anchor','data-image-anchor-start','data-image-anchor-end'])img.removeAttribute(attr);
   rememberImageTextRange(img,r);
   r.collapse(placement==='block'||alignment==='next-text-left'||alignment==='beside-left');
@@ -2924,31 +3219,45 @@ function insertFlowImage(img,range,placement=imagePlacement(img),alignment=image
     }else{
       let anchor=n;
       while(anchor&&anchor!==notes&&anchor.parentNode!==notes)anchor=anchor.parentNode;
-      if(n===notes)notes.insertBefore(wrapper,notes.childNodes[r.startOffset]||null);
+      if(n===notes){const at=notes.childNodes[r.startOffset];if(plainBlankPaperLine(at))at.replaceWith(wrapper);else notes.insertBefore(wrapper,at||null);}
       else if(anchor?.parentNode===notes){
         if(plainBlankPaperLine(anchor))anchor.replaceWith(wrapper);
         else if(anchor.nodeType===3&&n===anchor){
           if(r.startOffset===0)notes.insertBefore(wrapper,anchor);
           else if(r.startOffset===anchor.length)anchor.after(wrapper);
           else{const tail=anchor.splitText(r.startOffset);notes.insertBefore(wrapper,tail);}
-        }else if(anchor.nodeType===1&&anchor.matches('div,p,h1,h2,h3,h4,h5,h6,blockquote')){
-          // Split at the start of the chosen visual line, NOT at the end of
-          // the whole paragraph. Range extraction keeps inline styles/links.
+        }else if(anchor.nodeType===1){
+          // Split ANY enclosing root element at the exact cursor, including
+          // rich-text spans that may cover several wrapped notebook lines.
+          // Preserve the prefix, including its line breaks and formatting.
           const prefix=document.createRange();prefix.selectNodeContents(anchor);prefix.setEnd(r.startContainer,r.startOffset);
           const hasPrefix=prefix.toString().length>0||!!prefix.cloneContents().querySelector('br,img,table,ul,ol');
           if(!hasPrefix)notes.insertBefore(wrapper,anchor);
           else{
             const tailRange=document.createRange();tailRange.selectNodeContents(anchor);tailRange.setStart(r.startContainer,r.startOffset);
-            const tail=anchor.cloneNode(false);tail.append(tailRange.extractContents());trimImageSplitBreak(anchor);
+            const tail=anchor.cloneNode(false);tail.append(tailRange.extractContents());
             anchor.after(wrapper);if(tail.textContent.length||tail.querySelector('br,img,table,ul,ol'))wrapper.after(tail);
           }
         }else notes.insertBefore(wrapper,anchor);
       }else notes.append(wrapper);
-      caret=document.createRange();caret.setStartAfter(wrapper);
-      if(!wrapper.nextSibling){const blank=tableBlankLine();wrapper.after(blank);caret.selectNodeContents(blank);caret.collapse(true);}
+      caret=document.createRange();
+      let next=wrapper.nextSibling;
+      // A root-boundary caret can be rendered in the previous image's box.
+      // Give it an actual editable paragraph (or the following text node).
+      if(next?.nodeType===3){caret.setStart(next,0);}
+      else if(next?.nodeType===1&&!next.matches('img,table,ul,ol,br')&&!next.querySelector('img,table,ul,ol')){
+        caret.selectNodeContents(next);
+      }else{
+        const blank=tableBlankLine();wrapper.after(blank);caret.selectNodeContents(blank);
+      }
+      caret.collapse(true);
     }
   }else{
-    r.insertNode(img);caret=document.createRange();caret.setStartAfter(img);
+    r.insertNode(img);
+    // A terminal inline image needs a legal caret stop after it. A BR is
+    // an editable line-end, not an invisible character in the saved text.
+    if(placement==='inline'&&!img.nextSibling)img.parentNode.append(document.createElement('br'));
+    caret=document.createRange();caret.setStartAfter(img);
   }
   caret.collapse(true);return caret;
 }
@@ -2956,7 +3265,7 @@ function convertImageToFlow(img,placement=flowPlacementForAlignment(imageAlignme
   let r=flowImageAnchor(img,preferred);
   const oldFixed=fixedImageTop(img)!==null;
   if(placement==='block'&&oldFixed){
-    const row=imagePaperRow(r),resolved=rangeAtImagePaperRow(row,r);
+    const row=Math.max(0,Math.min(1000,Math.round(fixedImageTop(img)/(parseFloat(getComputedStyle(notes).lineHeight)||32)))),resolved=rangeAtImagePaperRow(row,r);
     if(resolved)r=resolved;
   }
   detachFlowImage(img);
@@ -2964,24 +3273,17 @@ function convertImageToFlow(img,placement=flowPlacementForAlignment(imageAlignme
   setImagePlacement(img,placement);
   return insertFlowImage(img,r,placement,imageAlignment(img));
 }
-function placeImageAtRange(img,range,ratio=1,selectedRow=null){
+function placeImageAtRange(img,range,ratio=1){
   const placement=imagePlacement(img),alignment=imageAlignment(img);
-  // For aligned flowing artwork resolve the exact selected paper row, even
-  // when the DOM's caret sat at the end of a wrapped paragraph.
-  if(placement==='block'){
-    const row=selectedRow??((!range||range.collapsed)&&lastImagePaperLine?.sheet===activeSheet()?lastImagePaperLine.row:imagePaperRow(range));
-    const destination=rangeAtImagePaperRow(row,range);
-    if(!destination)return false;
-    range=destination;
-  }else if(selectedRow!==null&&!besideAlignment(alignment)&&!overlayPlacement(placement)){
-    const destination=rangeAtImagePaperRow(selectedRow,range);if(!destination)return false;range=destination;
-  }
+  // All new flow and overlay images use the exact caret/selection supplied
+  // by the caller. Never substitute the nearest visual row or page end.
+  if(!inNotes(range))return false;
   if(['front','behind'].includes(placement)){
     const rootRect=notes.getBoundingClientRect(),r=inNotes(range)?range.cloneRange():null;
     // Measure the selected line before insertion. Do not modify the range,
     // split a text node, create a paragraph, or insert into a table cell.
     if(r)r.collapse(true);
-    const line=r?.getBoundingClientRect(),target=selectedRow!==null?selectedRow*(parseFloat(getComputedStyle(notes).lineHeight)||32):line&&line.height>0?line.top-rootRect.top:Math.max(0,notesViewport.scrollTop||0);
+    const line=r?.getBoundingClientRect(),target=line&&line.height>0?line.top-rootRect.top:imagePaperRow(range)*(parseFloat(getComputedStyle(notes).lineHeight)||32);
     img.setAttribute('data-image-top',String(Math.max(0,Math.min(1000000,Math.round(target)))));
     if(imageWidth(img)===null)img.style.width='25%';
     for(const attr of ['data-image-anchor','data-image-anchor-start','data-image-anchor-end'])img.removeAttribute(attr);
@@ -2996,9 +3298,9 @@ function placeImageAtRange(img,range,ratio=1,selectedRow=null){
     notes.append(img);artworkChanged();selectImage(img);return true;
   }
   clearTableSelection();selectImage(null);closeTableMenu();
-  const r=insertFlowImage(img,range);
+  const r=insertFlowImage(img,range);if(!r)return false;
   notes.focus({preventScroll:true});const selection=window.getSelection();selection.removeAllRanges();selection.addRange(r);savedRange=r.cloneRange();activeCell=cellAt(r.startContainer);
-  lastImagePaperLine=null;changed();img.scrollIntoView({block:'nearest',inline:'nearest'});return true;
+  changed();img.scrollIntoView({block:'nearest',inline:'nearest'});return true;
 }
 // Move an isolated, old-style image block beside the nearest text when its
 // wrapping/layer mode changes. Never remove words, tables, or another image.
@@ -3062,6 +3364,7 @@ function selectImage(img){
   $('imageRotationAngle').value=selectedImage?imageRotation(selectedImage):0;
   refreshPageImagePicker();
   refreshSelectionActions();
+  globalThis.NotebookCaret?.refresh();
 }
 notes.addEventListener('click',e=>{if(e.target.tagName==='IMG')selectNotebookImage(e.target);else selectImage(null);});
 notes.addEventListener('input',()=>{if(selectedImage&&!notes.contains(selectedImage))selectImage(null);});
@@ -3076,9 +3379,6 @@ function refreshImageDialog(){
   if(!imageDraft)return;
   for(const option of $('imagePlacement').options){option.disabled=false;option.hidden=false;}
   const header=!!imageDraft.header,max=100,min=header?5:1;
-  const showLine=!header&&imageDraft.mode==='insert'&&!besideAlignment(chosenImageAlignment);
-  $('imageLineLabel').hidden=!showLine;$('imageLineNumber').disabled=!showLine||imageBusy;$('imageLineNumber').required=showLine;
-  const lineValue=Number($('imageLineNumber').value),validLine=!showLine||Number.isInteger(lineValue)&&lineValue>=1&&lineValue<=1001;
   for(const option of $('imageSizeSelect').options)option.disabled=header&&option.value==='original';
   $('customImageWidth').min=String(min);$('customImageWidth').max=String(max);
   if(header&&(chosenWidth()===null||chosenWidth()>max)){
@@ -3110,7 +3410,7 @@ function refreshImageDialog(){
   $('imageCompressionHint').textContent=compressible?'Reduce resolution and compress to fit offline storage. This may reduce quality and flatten any animation.':'Choose a smaller file. GIF, WebP and AVIF are not compressed here to avoid removing animation.';
   $('compressImage').hidden=!compressible;
   $('compressImage').disabled=imageBusy;
-  $('applyImageSize').disabled=imageBusy||!valid||!validLine||(imageDraft.mode==='insert'&&tooBig);
+  $('applyImageSize').disabled=imageBusy||!valid||(imageDraft.mode==='insert'&&tooBig);
   $('imageSizeSelect').disabled=imageBusy; $('customImageWidth').disabled=imageBusy;
 }
 function openImageSize(draft,width,alignment='left',placement='block'){
@@ -3121,7 +3421,6 @@ function openImageSize(draft,width,alignment='left',placement='block'){
   const value=width===null?'original':String(width);
   $('imageSizeSelect').value=['25','50','75','100','original'].includes(value)?value:'custom';
   $('customImageWidth').value=width??50;
-  $('imageLineNumber').value=String(draft.imageLine??imagePaperRow(draft.range)+1);
   $('imageSizeError').hidden=true; imagePreview.src=draft.src;
   refreshImageDialog(); imageDialog.showModal();
 }
@@ -3158,17 +3457,39 @@ for(const b of document.querySelectorAll('#imageAlignOptions button,#imageBeside
 });
 $('headerImagePlacement').addEventListener('change',refreshImageDialog);
 $('imageSizeSelect').addEventListener('change',refreshImageDialog);
-$('imageLineNumber').addEventListener('input',refreshImageDialog);
 $('customImageWidth').addEventListener('input',refreshImageDialog);
 $('cancelImageSize').addEventListener('click',()=>imageDialog.close());
-imageDialog.addEventListener('close',()=>{imageDraft=null; imageBusy=false; imagePreview.removeAttribute('src');});
-$('addImage').addEventListener('click',()=>{imageTarget=artworkTarget();imageFile.value='';imageFile.click();});
-// Clipboard images use the same size and alignment workflow as uploads.
+imageDialog.addEventListener('close',()=>{
+  const draft=imageDraft;imageDraft=null;imageBusy=false;imagePreview.removeAttribute('src');
+  if(draft?.mode==='insert')discardImageBookmark(draft,!draft.committed);
+});
+const imageCaretMessage='Place the blinking cursor on a notebook line before adding or pasting an image.';
+let imageButtonPress=null;
+for(const id of ['addImage','pasteImage']){
+  $(id).addEventListener('pointerdown',e=>{
+    if(e.isPrimary&&e.button===0)imageButtonPress={id,sheet:activeSheet(),target:imageCursorTarget()};
+  },true);
+}
+function imageButtonTarget(id,e){
+  const press=imageButtonPress;imageButtonPress=null;
+  const target=e.detail!==0&&press?.id===id&&press.sheet===activeSheet()?press.target:imageCursorTarget();
+  return pinImageTarget(target);
+}
+$('addImage').addEventListener('click',e=>{
+  if(imageDialog.open)return;
+  discardImageBookmark(imageTarget);
+  imageTarget=imageButtonTarget('addImage',e);
+  if(!imageTarget.header&&!imageTarget.bookmark){alert(imageCaretMessage);return;}
+  imageFile.value='';imageFile.click();
+});
+imageFile.addEventListener('cancel',()=>{discardImageBookmark(imageTarget,true);imageTarget=null;});
+notes.addEventListener('pointerdown',()=>{if(imageTarget&&!imageDialog.open){discardImageBookmark(imageTarget);imageTarget=null;}});
+// Clipboard images use the same pinned caret and layout workflow as uploads.
 const clipboardImageType = /^image\/(png|jpeg|gif|webp|bmp|avif)$/i;
 let clipboardImagePending = false;
-function pasteImageTarget(){
-  const target=artworkTarget(),range=target.range;
-  return {...target,fromClipboard:true,selectedText:range&&!range.collapsed?range.toString():''};
+function pasteImageTarget(range=undefined){
+  const target=pinImageTarget(imageCursorTarget(range));
+  return Object.assign(target,{fromClipboard:true,selectedText:target.range&&!target.range.collapsed?target.range.toString():''});
 }
 function clipboardImageSource(html){
   if(!html)return null;
@@ -3182,11 +3503,12 @@ async function prepareNotebookImage(file,target,alt='Pasted image'){
   const src=await readImage(file);if(!validImage(src))throw Error('Unsupported image data.');
   const probe=new Image();probe.src=src;await probe.decode();
   if(activeSheet()!==target.sheet)throw Error('The active page changed. Please paste or choose the image again.');
+  if(!target.header&&!imageBookmarkRange(target.bookmark))throw Error(imageCaretMessage);
   if(document.querySelector('dialog[open]'))throw Error('Close the open dialog and try again.');
   openImageSize({mode:'insert',...target,src,bytes:file.size,alt,pixelWidth:probe.naturalWidth,pixelHeight:probe.naturalHeight},50,'left','block');
 }
 async function prepareClipboardImage(file,source,target){
-  if(clipboardImagePending||imageDialog.open)return;
+  if(clipboardImagePending||imageDialog.open){discardImageBookmark(target);return;}
   clipboardImagePending=true;
   try{
     if(!file&&source){
@@ -3208,7 +3530,7 @@ async function prepareClipboardImage(file,source,target){
     }
     if(!file)throw Error('No image found. Copy the actual image, not its link.');
     await prepareNotebookImage(file,target,source?.alt||'Pasted image');
-  }catch(err){alert(err.message||'Unable to paste that image.');}
+  }catch(err){discardImageBookmark(target,true);alert(err.message||'Unable to paste that image.');}
   finally{clipboardImagePending=false;}
 }
 const spiralClipboardType='application/x-spiral-notepad-html';
@@ -3221,14 +3543,15 @@ function handleNotebookPaste(e){
   }
   // Freeze the destination before clipboard parsing, a confirmation dialog
   // or an asynchronous read can move the browser selection.
-  const destination=editorRange();
-  const range=inNotes(destination)?destination.cloneRange():null, sheet=activeSheet();
+  const native=window.getSelection();
+  const destination=notes.contains(document.activeElement)&&native?.rangeCount&&inNotes(native.getRangeAt(0))?native.getRangeAt(0):editorRange();
+  const range=inNotes(destination)?destination.cloneRange():null, sheet=activeSheet(),caret=freezeImageCaret(range);
   if(range){savedRange=range.cloneRange();releaseEditorHold();editorTarget='notes';}
   const html=clipboardDataText(data,'text/html'),text=clipboardDataText(data,'text/plain');
   const payload=parseCutHTML(clipboardDataText(data,spiralClipboardType))||parseCutHTML(html);
   if(payload){if(payload.kind==='rich')payload.plain=text;pasteCutPayload(payload,range,true);return;}
   if(imageClipboardMarker(text)||inkClipboardMarker(text)){
-    const apply=saved=>{if(activeSheet()!==sheet)return;if(saved?.plain===text)pasteCutPayload(saved,range,true);};
+    const apply=saved=>{if(activeSheet()!==sheet||saved?.plain!==text)return;const exact=saved.kind==='image'?restoreImageCaret(caret):range;if(saved.kind==='image'&&!exact){alert(imageCaretMessage);return;}pasteCutPayload(saved,exact,true);};
     if(cutItem?.plain===text)apply(cutItem);else store.readCutClipboard().then(apply,()=>{});
     return;
   }
@@ -3251,25 +3574,26 @@ function handleNotebookPaste(e){
     const imgs=meaningful.querySelectorAll('img'),tables=meaningful.querySelectorAll('table');
     // Image-only external clipboard uses the same upload/size dialog; a
     // mixed selection must not discard its text or tables.
-    if(imgs.length===1&&!tables.length&&!meaningful.textContent.trim()&&(!validImage(imgs[0].getAttribute('src')||'')||file)){
-      void prepareClipboardImage(file,clipboardImageSource(html),pasteImageTarget());return;
+    if(imgs.length===1&&!tables.length&&!meaningful.textContent.trim()){
+      void prepareClipboardImage(file,clipboardImageSource(html),pasteImageTarget(range));return;
     }
     const table=ordinaryTableClipboard(html);
     if(table&&pasteCutPayload(table,range,true))return;
     const safe=cleanHTML(html);
     if(safe&&pasteCutPayload({kind:'rich',html:safe,plain:text},range,true))return;
   }
-  if(file){void prepareClipboardImage(file,null,pasteImageTarget());return;}
+  if(file){void prepareClipboardImage(file,null,pasteImageTarget(range));return;}
   if(matchingStructuredClipboard(cutItem,text)){localFallback(cutItem);return;}
   if(structuredClipboardEligible&&!cutItem&&text){store.readCutClipboard().then(localFallback,plainPaste);return;}
   plainPaste();
 }
-$('pasteImage').addEventListener('click',async()=>{
+$('pasteImage').addEventListener('click',async e=>{
   if(clipboardImagePending||imageDialog.open)return;
-  const target=pasteImageTarget();
+  const target=Object.assign(imageButtonTarget('pasteImage',e),{fromClipboard:true});
   if(target.header){void globalThis.NotebookHeaderMedia?.pasteButton();return;}
+  if(!target.bookmark){alert(imageCaretMessage);return;}
   const fallback=()=>{
-    if(activeSheet()===target.sheet){savedRange=inNotes(target.range)?target.range:null;restoreSelection();}
+    discardImageBookmark(target,true);
     alert('Copy an actual image first. Then click or tap the notebook and use Ctrl+V, Command+V, or the phone Paste menu.');
   };
   if(!navigator.clipboard?.read){fallback();return;}
@@ -3284,9 +3608,9 @@ $('pasteImage').addEventListener('click',async()=>{
   }catch{fallback();}
 });
 imageFile.addEventListener('change',async()=>{
-  const file=imageFile.files[0],target=imageTarget;if(!file||!target)return;
+  const file=imageFile.files[0],target=imageTarget;imageTarget=null;if(!file||!target){discardImageBookmark(target,true);return;}
   try{await prepareNotebookImage(file,target,file.name.replace(/\.[^.]+$/,''));}
-  catch(err){alert(err.message||'Unable to open that image.');}
+  catch(err){discardImageBookmark(target,true);alert(err.message||'Unable to open that image.');}
 });
 $('compressImage').addEventListener('click',async()=>{
   const draft=imageDraft;if(!draft||imageBusy||!/^data:image\/(?:jpeg|png|bmp);/i.test(draft.src))return;
@@ -3329,7 +3653,8 @@ $('imageSizeForm').addEventListener('submit',async e=>{
     const top=fixedImageTop(d.img)??Math.max(0,Math.round(d.img.getBoundingClientRect().top-notes.getBoundingClientRect().top));
     // Restore the original selection (both endpoints), not the incidental
     // collapsed caret left by selecting the image or opening this dialog.
-    const sideRange=rememberedImageRange(d.img)||(!fixed?flowImageAnchor(d.img,d.range):(inNotes(d.range)?d.range:null));
+    const remembered=rememberedImageRange(d.img);
+    const sideRange=!fixed?flowImageAnchor(d.img,d.range):remembered&&!remembered.collapsed?remembered:null;
     let sideSlot=null;
     if(overlay&&besideAlignment(chosenImageAlignment)){
       sideSlot=besideGeometry(d.img,sideRange,chosenImageAlignment,ratio,top,w??25);
@@ -3351,21 +3676,25 @@ $('imageSizeForm').addEventListener('submit',async e=>{
     if(globalThis.NotebookHeaderMedia?.add(d.src,d.alt,position,w,'behind',position==='next-left'?d.headerAnchorLeft:d.headerAnchor)){imageDialog.close();return;}
     $('imageSizeError').textContent='Unable to add the header image. Check the image format and header item limit.';$('imageSizeError').hidden=false;return;
   }
-  savedRange=inNotes(d.range)?d.range:null;selectImage(null);
+  const exact=imageBookmarkRange(d.bookmark);
+  if(!exact){$('imageSizeError').textContent='Your original cursor location changed. Cancel, click the desired line, then add the image again.';$('imageSizeError').hidden=false;return;}
+  savedRange=exact.cloneRange();selectImage(null);
   const img=document.createElement('img');img.src=d.src;img.alt=d.alt;img.draggable=false;
   if(w!==null)img.style.width=w+'%';setImageAlignment(img,chosenImageAlignment);
   const layer=chosenImagePlacement;
   setImagePlacement(img,layer,nextImageLayer(layer));
   if(overlayPlacement(layer))img.dataset.imageOverlayExplicit='1';
-  const line=besideAlignment(chosenImageAlignment)?null:Number($('imageLineNumber').value)-1;
-  if(besideAlignment(chosenImageAlignment)&&(!inNotes(savedRange)||savedRange.collapsed)&&Number.isInteger(d.imageLine)&&imagePaperRow(savedRange)!==d.imageLine-1){
-    const exact=rangeAtImagePaperRow(d.imageLine-1,savedRange);if(exact)savedRange=exact;
+  // Remove the invisible comments AFTER obtaining the live DOM range. The
+  // range stays exactly where the comments were, including between empty BRs.
+  const destination=takeImageBookmark(d.bookmark);d.bookmark=null;
+  if(!placeImageAtRange(img,destination,d.pixelWidth/Math.max(1,d.pixelHeight))){
+    d.bookmark=pinImageCaret(destination);
+    $('imageSizeError').textContent='Could not insert at the original cursor. Cancel and select the desired line again.';$('imageSizeError').hidden=false;return;
   }
-  if(line!==null&&(!Number.isInteger(line)||line<0||line>1000))return;
-  if(!placeImageAtRange(img,savedRange,d.pixelWidth/Math.max(1,d.pixelHeight),line)){
-    $('imageSizeError').textContent='That line is occupied by existing artwork or could not be located. Choose another notebook line.';$('imageSizeError').hidden=false;return;
-  }
+  d.committed=true;
+  const nextCaret=!overlayPlacement(layer)&&inNotes(savedRange)?savedRange.cloneRange():null;
   imageDialog.close();
+  if(nextCaret){savedRange=nextCaret;restoreSelection();}
   await drainScheduledWrites();
   if(unsavedSubject)alert('The image was inserted, but browser storage is full or unavailable. Download this page before closing the notebook.');
 });
@@ -3948,6 +4277,7 @@ function refreshHeaderHighlight(){
   syncOverflowBar(headingViewport,headingScroll,headingScrollStrip);
   globalThis.NotebookHeaderMedia?.fitSides();
   globalThis.NotebookPageInk?.refresh();
+  globalThis.NotebookCaret?.refresh();
 }
 // Resolve nested highlights to leaf text runs so No highlight actually removes
 // a partial selection from an older highlight, rather than showing its parent.
@@ -4509,8 +4839,8 @@ function removeSelectionItem(item,removeEmpty=true){
     }
     // Do not remove a wrapper if it contains any other text, table or image.
     const parent=img.parentElement, onlyImage=parent!==notes&&parent.matches('div,p')&&parent.childNodes.length===1;
-    const r=document.createRange();selectImage(null);clearTableSelection();
-    if(onlyImage){parent.replaceChildren(document.createElement('br'));r.selectNodeContents(parent);r.collapse(true);}
+    const r=document.createRange();releaseEditorHold();editorTarget='notes';selectImage(null);clearTableSelection();
+    if(onlyImage){clearRuledFlowBlock(parent);parent.style.removeProperty('padding-bottom');parent.replaceChildren(document.createElement('br'));r.selectNodeContents(parent);r.collapse(true);}
     else {r.setStartBefore(img);r.collapse(true);img.remove();if(parent.matches('td,th')&&!parent.childNodes.length)parent.append(document.createElement('br'));}
     notes.focus({preventScroll:true});const s=window.getSelection();s.removeAllRanges();s.addRange(r);savedRange=r.cloneRange();activeCell=cellAt(r.startContainer);
   }else if(item.kind==='table'){
@@ -4731,7 +5061,7 @@ function pasteCutPayload(payload,range=savedRange,preservePlacement=false){
 }
 function pasteNotebookSelection(payload,target=artworkTarget()){
   if(!payload||activeSheet()!==target.sheet)return false;
-  const {sheet,header,range}=target;
+  const {sheet,header}=target;let range=target.range;
   if(header&&payload.kind==='rich')return pasteRichHeader(payload);
   if(header&&payload.kind==='words')return pasteRichHeader({kind:'rich',html:escapeHTML(payload.plain||''),plain:payload.plain||''});
   if(header&&['table','cells'].includes(payload.kind)){$('cutClipboardStatus').textContent='Select a location in the notes to paste a table or cells.';return false;}
@@ -4740,7 +5070,7 @@ function pasteNotebookSelection(payload,target=artworkTarget()){
     if(ok)$('cutClipboardStatus').textContent='Image or drawing pasted into header.';
     return ok;
   }
-  if(payload.kind==='image')globalThis.NotebookArtworkResize?.cancel();
+  if(payload.kind==='image'){globalThis.NotebookArtworkResize?.cancel();range=restoreImageCaret(target.caret);if(!range){alert(imageCaretMessage);return false;}}
   if(inNotes(range)){savedRange=range;restoreSelection();}
   const ok=pasteCutPayload(payload,range,true);
   if(ok&&payload.kind==='image'&&selectedImage)globalThis.NotebookArtworkResize?.selectNotes?.(selectedImage);
@@ -4790,10 +5120,48 @@ function notebookShortcutTarget(target){
 function activeHeaderClipboardTarget(target){
   return target!==heading&&!notes.contains(target)&&notebookShortcutTarget(target)&&!!globalThis.NotebookHeaderMedia?.selected();
 }
+// Artwork selection deliberately focuses the paper or a resize handle, not
+// necessarily #notes. Handle deletion in capture phase so Backspace cannot
+// delete a character at the previously remembered cursor instead.
+let consumedObjectDeleteKey=null;
+function isItemDeleteKey(e){return e.key==='Backspace'||e.key==='Delete';}
+function consumeItemDelete(e){
+  consumedObjectDeleteKey=e.key;e.preventDefault();e.stopImmediatePropagation();
+}
+function selectedItemDeleteShortcut(e){
+  if(e.defaultPrevented||e.isComposing||!isItemDeleteKey(e))return;
+  // Holding Backspace after deleting one object must not begin deleting
+  // surrounding text when focus returns to the editable page.
+  if(e.repeat&&consumedObjectDeleteKey===e.key){consumeItemDelete(e);return;}
+  if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||e.target===heading||!notebookShortcutTarget(e.target))return;
+  if(!storageReady||syncApplying||externalChange||deletedHere)return;
+  const header=activeHeaderClipboardTarget(e.target);
+  if(header){
+    const index=(activeSheet()?.headerMedia||[]).indexOf(globalThis.NotebookHeaderMedia?.selected());
+    if(index<0)return;
+    consumeItemDelete(e);
+    globalThis.NotebookArtworkMove?.cancel();globalThis.NotebookArtworkResize?.cancel();
+    globalThis.NotebookHeaderMedia?.removeAt(index,false);return;
+  }
+  const item=objectSelection();
+  if(!item||rangeSelectionAnchor)return;
+  consumeItemDelete(e);
+  if(item.kind==='image'){
+    globalThis.NotebookArtworkMove?.cancel();globalThis.NotebookArtworkResize?.cancel();
+  }
+  removeSelectionItem(item);
+}
+document.addEventListener('keydown',selectedItemDeleteShortcut,true);
+document.addEventListener('keyup',e=>{if(e.key===consumedObjectDeleteKey)consumedObjectDeleteKey=null;},true);
+window.addEventListener('blur',()=>{consumedObjectDeleteKey=null;});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||(!e.ctrlKey&&!e.metaKey)||e.altKey||!notebookShortcutTarget(e.target))return;
   const key=e.key.toLowerCase();
   const header=activeHeaderClipboardTarget(e.target),body=(!header&&e.target!==heading&&!notes.contains(e.target))?objectSelection():null;
+  if(key==='a'&&!e.shiftKey&&e.target!==heading&&!header&&(notes.contains(e.target)||editorTarget==='notes'||body)){
+    if(selectNotebookPage()){e.preventDefault();e.stopImmediatePropagation();}
+    return;
+  }
   if(key==='c'&&(header||body)){
     // Selection may be on the paper, the artwork picker or a resize handle,
     // not on the image itself. Use the synchronous native copy event first.
@@ -4814,7 +5182,7 @@ document.addEventListener('keydown',e=>{
     const editableDestination=e.target===heading||notes.contains(e.target);
     const rememberedTextTarget=holdIsCurrent()&&editorHold.target==='notes'&&inNotes(savedRange);
     if(editableDestination||header||body||rememberedTextTarget){
-      const target=artworkTarget();
+      const target=cutItem.kind==='image'?imageCursorTarget():artworkTarget();
       if(header)target.header=true;
       if(body)target.header=false;
       e.preventDefault();e.stopImmediatePropagation();pasteNotebookSelection(cutItem,target);
@@ -4842,8 +5210,9 @@ notes.addEventListener('keydown',e=>{
   if(blank&&item.cells.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key.length===1||['Enter','Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))){
     const cell=item.cells[0];clearTableSelection();focusCell(cell);return;
   }
-  if(e.key==='Backspace'||e.key==='Delete'){
-    if(removeSelectionItem(objectSelection())){e.preventDefault();e.stopImmediatePropagation();}
+  if(isItemDeleteKey(e)){
+    // Plain deletion is handled once by selectedItemDeleteShortcut above.
+    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
   }else if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='x'){
     if(cutSelected()){e.preventDefault();e.stopImmediatePropagation();}
   }else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){

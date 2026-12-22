@@ -1,12 +1,49 @@
-EXACT IMAGE LINE
-================
-Click or tap the desired ruled line, then Add image or Paste image.
-Choose Left, Center or Right. The Insert on notebook line field shows
-the selected line (starting at 1) and lets you change it before inserting.
-An aligned image starts on that line, including within a wrapped paragraph;
-existing text below the image moves down when the image grows.
-Next to text still uses the selected words/caret, without a line override.
-Blank paper lines are created only as needed. Header media remains separate.
+STRAIGHT NAVY TEXT CURSOR
+========================
+The notebook body and title use a straight navy-blue blinking caret.
+On ruled notebook text, its bottom meets the exact lower edge of the rule.
+This is a visual cursor only; typing, selecting text and inserting images
+still use the browser’s actual editable caret. There is no settings section.
+When an exact position cannot be measured or during composition, the real
+native navy caret remains visible. The custom cursor does not print or save
+with the notes.
+
+KEEP THE CURSOR ON RULED LINES
+==============================
+Image and table flow spacing follows the actual rendered block height.
+When a picture is resized, moved, deleted or reloaded, unused image
+padding is cleared so following editable lines return to the paper grid.
+The text cursor after an inserted picture lands in an actual editable line.
+
+DELETE SELECTED ITEMS
+=====================
+Select an image, drawing, annotation or table item, then press Backspace
+or Delete. Selected pictures and drawings are removed without deleting
+the nearby text. With a filled cell selection the shortcut clears the
+selected cells; the Delete cell button removes the cells themselves.
+With no item selected, writing and normal text deletion behave as usual.
+
+SELECT ALL AND ALIGN
+====================
+Click inside the notebook notes, press Ctrl+A (Command+A on Mac),
+then choose Center, Left or Right under Text alignment. The entire
+current page remains selected, including pictures, paragraphs, list
+items, blank lines and table cells. Inline pictures stay with their
+text; standalone images align separately. Centering a wrapped picture
+moves it onto its own line. Other pages and header artwork are unchanged.
+For partial selections, the existing selected-text formatting still works.
+
+INSERT IMAGES AT THE CURSOR
+===========================
+Click or tap where the blinking cursor should be, including a blank ruled
+line. Then choose Add image, Paste image, or paste with Ctrl+V/Command+V.
+A temporary invisible insertion anchor is placed at the actual cursor before the picker opens. It is removed when the image is inserted or the dialog is canceled.
+Choose Left, Center or Right to place an image on its own line, or Next to
+text — Left or Right to place it immediately beside the selected text.
+There is no separate line-number field. If the original cursor location
+was changed while the picker was open, cancel and select it again.
+Ordinary image resizing pushes subsequent text down. Explicit front and
+behind layers still overlap text by design. Header media remains separate.
 
 IMAGE ALIGNMENT AND TEXT REFLOW
 ================================
