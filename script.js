@@ -1208,7 +1208,7 @@ document.addEventListener('pointerdown',e=>{
 },true);
 document.addEventListener('focusin',e=>{
   if(e.target===heading||notes.contains(e.target)){releaseEditorHold();editorTarget=e.target===heading?'header':'notes';}
-  else if(e.target.closest?.('.toolbox, #tableMenu, #selectionActions, .notebook-overflow-bar, #backToTop, dialog'))holdEditorSelection();
+  else if(e.target.closest?.('.toolbox, #tableMenu, #selectionActions, .notebook-overflow-bar, #notebookScrollActions, dialog'))holdEditorSelection();
 });
 for(const el of [notes,heading]){
   el.addEventListener('keydown',e=>{releaseEditorHold();editorTarget=el===heading?'header':'notes';},true);
@@ -5416,46 +5416,74 @@ $('sm-retry').onclick=async()=>{await save();$('sm-status').textContent=unsavedS
 $('sm-backup').onclick=()=>{storageDialog.close();document.querySelector('.ds-open').click();$('ds-backup').click();};
 
 
-// Scroll the website, not the notebook contents. Never reload, save, or
-// re-render the editor here; applied marker colors and the selection stay intact.
+// Scroll only the viewport, never save or re-render the editor.
 const backToTop = $('backToTop');
-let topSelection = null;
-function updateBackToTop() {
-  const y = window.scrollY || document.scrollingElement?.scrollTop || 0;
-  backToTop.hidden = y < 240;
+const goToBottom = $('goToBottom');
+const notebookScrollActions = $('notebookScrollActions');
+let scrollSelection = null;
+let scrollActionsFrame = 0;
+
+function notebookBottomTarget() {
+  const scrolling = document.scrollingElement || document.documentElement;
+  const viewport = scrolling.clientHeight;
+  const y = window.scrollY || scrolling.scrollTop || 0;
+  // Leave a small gap below the paper so the final line clears the controls.
+  // On mobile the tools can extend below the paper: don't scroll to those.
+  const end = y + notebook.getBoundingClientRect().bottom;
+  return Math.max(0, Math.min(scrolling.scrollHeight - viewport, end - viewport + 76));
 }
-window.addEventListener('scroll', updateBackToTop, {passive:true});
-window.addEventListener('resize', updateBackToTop, {passive:true});
-window.addEventListener('pageshow', updateBackToTop);
-backToTop.addEventListener('pointerdown', e => {
-  if (!e.isPrimary || e.button !== 0) return;
-  capture();
-  const sel = window.getSelection();
-  const remembered=editorRange();
-  const range=inNotes(remembered)?remembered.cloneRange():null;
-  topSelection = {sheet:activeSheet(), pointerType:e.pointerType, range, anchor:sel?.anchorNode, anchorOffset:sel?.anchorOffset,
-    focus:sel?.focusNode, focusOffset:sel?.focusOffset,
-    header:document.activeElement===heading ? [heading.selectionStart,heading.selectionEnd,heading.selectionDirection] : null};
-  // Do not focus the button or collapse the user's selected words on touch/mouse.
-  if(e.pointerType==='mouse')e.preventDefault();
-});
-backToTop.addEventListener('pointercancel', () => {topSelection=null;});
-backToTop.addEventListener('click', e => {
-  const previous = e.detail ? topSelection : null;
-  topSelection=null;
-  if(previous && previous.sheet===activeSheet()) {
-    if(inNotes(previous.range)) {
-      const sel=window.getSelection();
-      // Restore only if needed, retaining the original selection direction.
-      if(previous.pointerType==='mouse'&&sel && (!sel.rangeCount || sel.anchorNode!==previous.anchor || sel.anchorOffset!==previous.anchorOffset || sel.focusNode!==previous.focus || sel.focusOffset!==previous.focusOffset)) {
-        try {if(!notes.contains(previous.anchor)||!notes.contains(previous.focus))throw Error('Remembered range');sel.setBaseAndExtent(previous.anchor,previous.anchorOffset,previous.focus,previous.focusOffset);}
-        catch {sel.removeAllRanges();sel.addRange(previous.range);}
+function updateNotebookScrollActions() {
+  scrollActionsFrame = 0;
+  const scrolling = document.scrollingElement || document.documentElement;
+  const y = window.scrollY || scrolling.scrollTop || 0;
+  const bottom = notebook.getBoundingClientRect().bottom;
+  backToTop.hidden = y < 240;
+  goToBottom.hidden = bottom <= scrolling.clientHeight + 24 ||
+    notebookBottomTarget() <= y + 24;
+  notebookScrollActions.hidden = backToTop.hidden && goToBottom.hidden;
+}
+function scheduleNotebookScrollActions() {
+  if (!scrollActionsFrame) scrollActionsFrame = requestAnimationFrame(updateNotebookScrollActions);
+}
+window.addEventListener('scroll', scheduleNotebookScrollActions, {passive:true});
+window.addEventListener('resize', scheduleNotebookScrollActions, {passive:true});
+window.addEventListener('pageshow', scheduleNotebookScrollActions);
+if ('ResizeObserver' in window) {
+  const observer = new ResizeObserver(scheduleNotebookScrollActions);
+  observer.observe(notebook);
+  observer.observe(document.querySelector('.notebook-column'));
+  observer.observe(workspace);
+}
+for (const button of [backToTop, goToBottom]) {
+  button.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    capture();
+    const sel = window.getSelection();
+    const remembered=editorRange();
+    const range=inNotes(remembered)?remembered.cloneRange():null;
+    scrollSelection = {button, sheet:activeSheet(), pointerType:e.pointerType, range, anchor:sel?.anchorNode, anchorOffset:sel?.anchorOffset,
+      focus:sel?.focusNode, focusOffset:sel?.focusOffset,
+      header:document.activeElement===heading ? [heading.selectionStart,heading.selectionEnd,heading.selectionDirection] : null};
+    // Keep the original Back to top selection behavior for both directions.
+    if(e.pointerType==='mouse')e.preventDefault();
+  });
+  button.addEventListener('pointercancel', () => {scrollSelection=null;});
+  button.addEventListener('click', e => {
+    const previous = e.detail && scrollSelection?.button===button ? scrollSelection : null;
+    scrollSelection=null;
+    if(previous && previous.sheet===activeSheet()) {
+      if(inNotes(previous.range)) {
+        const sel=window.getSelection();
+        if(previous.pointerType==='mouse'&&sel && (!sel.rangeCount || sel.anchorNode!==previous.anchor || sel.anchorOffset!==previous.anchorOffset || sel.focusNode!==previous.focus || sel.focusOffset!==previous.focusOffset)) {
+          try {if(!notes.contains(previous.anchor)||!notes.contains(previous.focus))throw Error('Remembered range');sel.setBaseAndExtent(previous.anchor,previous.anchorOffset,previous.focus,previous.focusOffset);}
+          catch {sel.removeAllRanges();sel.addRange(previous.range);}
+        }
+        savedRange=previous.range.cloneRange();refreshRememberedHighlight();
+      } else if(previous.header) {
+        heading.setSelectionRange(...previous.header);
       }
-      savedRange=previous.range.cloneRange();refreshRememberedHighlight();
-    } else if(previous.header) {
-      heading.setSelectionRange(...previous.header);
     }
-  }
-  window.scrollTo({top:0,left:window.scrollX,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-});
-updateBackToTop();
+    window.scrollTo({top:button===backToTop ? 0 : notebookBottomTarget(),left:window.scrollX,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  });
+}
+updateNotebookScrollActions();

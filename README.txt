@@ -408,9 +408,10 @@ TAB ORDER UPDATE
 - Browser gesture tests used simulated IndexedDB storage. Real iPhone Safari and live GitHub Pages were not tested.
 
 
-BACK TO TOP
+BACK TO TOP AND GO TO BOTTOM
 - A floating Back to top button appears at the bottom-right once you scroll down 240 pixels. Tap or click to return to the top; reduced-motion settings skip the animation.
-- This is a view-only control outside the notebook. It leaves saved highlights, text formatting, current page, tabs, and storage unchanged. Mouse/touch activation preserves the editor text selection for further formatting.
+- Go to bottom appears beside Back to top whenever the current notebook paper extends below the visible browser window. It jumps to the bottom of the paper (not the tool panel below it on small screens) and hides when the end is visible. The controls update when the page grows, shrinks, or changes.
+- These are view-only controls outside the notebook. It leaves saved highlights, text formatting, current page, tabs, and storage unchanged. Mouse/touch activation preserves the editor text selection for further formatting.
 - No new storage or GitHub configuration is needed.
 
 
