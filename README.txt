@@ -726,3 +726,6 @@ PDF RULED TEXT ALIGNMENT FIX
 
 PDF TOP MARGIN UPDATE
 - Every newly exported PDF sheet has a half-inch (36 pt) top content margin, including continuation pages. The full-width ruled paper background and earlier baseline alignment fix are preserved. Page breaks account for the margin; oversized artwork can still use a taller sheet. No change to saved notes or editor layout.
+
+PDF TOP AND BOTTOM MARGIN UPDATE
+- Every exported sheet now reserves at least a half-inch (36 pt) content margin at the top and bottom, including continuation pages and taller sheets used for large artwork. Pagination reduces the writing area so content near a page break moves to the following page instead of crowding the bottom edge. The aligned ruled background continues across the paper, and existing notes and editor layout stay unchanged.

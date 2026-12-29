@@ -187,13 +187,13 @@ function planPages(maxY,letterHeight,artwork,soft=[]){
   }
   return pages;
 }
-// Keep a physical half-inch of paper above the contents of every PDF sheet.
-// Reserve the margin before pagination so text and artwork are never forced
-// past the bottom edge. A tall-artwork sheet still grows as needed.
+// Keep a physical half-inch of paper above AND below the contents of
+// every PDF sheet. Reserve both margins before pagination; a tall-artwork
+// sheet still grows as needed, retaining both margins.
 function planExportPages(maxY,width,artwork,soft=[]){
-  const letterHeight=width*792/612,topMargin=width*36/612;
-  return planPages(maxY,letterHeight-topMargin,artwork,soft).map(page=>({
-    ...page,topMargin,fullHeight:page.height+topMargin
+  const letterHeight=width*792/612,topMargin=width*36/612,bottomMargin=width*36/612;
+  return planPages(maxY,letterHeight-topMargin-bottomMargin,artwork,soft).map(page=>({
+    ...page,topMargin,bottomMargin,fullHeight:page.height+topMargin+bottomMargin
   }));
 }
 /* Capture actual browser layout in a separate, inert copy. The live editor's
@@ -393,7 +393,8 @@ async function renderPDF(root,heading,source,prepare){
     maxY=Math.max(maxY+12,Math.min(headerH+step*3,headerH+clone.scrollHeight));
     const images=[];
     for(const page of planExportPages(maxY,width,artworkIntervals,intervals)){
-      const {top,bottom,topMargin,fullHeight}=page,height=bottom-top,fullWidth=width;
+      const {top,bottom,topMargin,fullHeight}=page,fullWidth=width;
+      const height=bottom-top;
       // Retain standard Letter and original image scale whenever possible.
       // For especially tall artwork reduce raster resolution, not the
       // visible image size, to stay within typical mobile canvas limits.
@@ -410,8 +411,8 @@ async function renderPDF(root,heading,source,prepare){
       ctx.fillStyle=rule;
       for(let y=firstRule+Math.max(0,Math.ceil((paperTop-firstRule)/step))*step;y<paperBottom;y+=step)ctx.fillRect(0,y,fullWidth,ruleThickness);
       if(headerH&&headerH-1>=top&&headerH-1<paperBottom)ctx.fillRect(0,headerH-1,fullWidth,1);
-      // Clip contents below the top margin and above the page break; the
-      // ruled paper background continues all the way to the sheet edges.
+      // Clip content to the planned writing area, leaving both margins clear.
+      // The ruled paper background continues all the way to the sheet edges.
       ctx.save();ctx.beginPath();ctx.rect(0,top,width,height);ctx.clip();
       for(const cmd of backImages)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of commands)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
