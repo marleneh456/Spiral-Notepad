@@ -718,3 +718,8 @@ Fast editing and tab switching: regular typing now schedules visual updates toge
 
 
 Checkbox list update: Choose Lists and indentation → Checkbox list to create a checklist or convert selected list items. Click or tap a visible square to check or uncheck it; Ctrl/Command+Enter also toggles the task under the caret. Press Enter for another unchecked item; press Enter again on an empty item to leave the list. Like numbered and bulleted lists, empty items hide their markers until text is entered. Squares follow the first text color and alignment. Their checked states are stored in the editable page HTML, including backups, sync and PDF restore.
+
+PDF RULED TEXT ALIGNMENT FIX
+- Download page (.pdf) rebuilds the notebook's view-only image and table spacing in the export copy, after pictures have loaded at their actual display size. This stops text following artwork and tables from drifting off the ruled grid.
+- Body text, wrapped paragraphs, mixed font sizes, bullets, numbers and checkbox markers are drawn on the same ruled-line baselines, including on later PDF pages. Text highlights and text-anchored ink follow the adjusted export geometry. Headers and table-cell contents retain their own layout.
+- This only changes generated PDF appearance; the editor, stored notes, backup/sync format, and embedded editable page data are unchanged. Re-download an existing note to create a PDF with the fix.

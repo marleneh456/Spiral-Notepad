@@ -114,10 +114,18 @@ async function importPage(pdf,n,mode){
 }
 function font(ctx,s){ctx.font=s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily;ctx.textBaseline='alphabetic';}
 function visibleColor(c){return c&&c!=='transparent'&&!/^rgba\([^)]*,\s*0\s*\)$/.test(c);}
+function textMetrics(ctx,s,text='Mg'){
+  font(ctx,s);
+  const m=ctx.measureText(text),size=parseFloat(s.fontSize)||18;
+  return {size,asc:m.fontBoundingBoxAscent||size*.8,desc:m.fontBoundingBoxDescent||size*.2};
+}
+function textBaseline(ctx,r,s){
+  const {asc,desc}=textMetrics(ctx,s);
+  return r.y+(r.h-asc-desc)/2+asc;
+}
 function drawText(ctx,text,x,y,w,h,s,decorations,highlight){
   if(!text||!w||!h)return;
-  font(ctx,s);const m=ctx.measureText(text);const size=parseFloat(s.fontSize)||18;
-  const asc=m.fontBoundingBoxAscent||size*.8,desc=m.fontBoundingBoxDescent||size*.2,baseline=y+(h-asc-desc)/2+asc;
+  const {size,asc,desc}=textMetrics(ctx,s),baseline=y+(h-asc-desc)/2+asc;
   if(highlight){ctx.fillStyle=highlight;ctx.fillRect(x,y,w,h);}
   ctx.fillStyle=s.color;ctx.fillText(text.replace(/\t/g,' '),x,baseline);
   ctx.lineWidth=Math.max(1,size/15);ctx.strokeStyle=s.color;
@@ -193,7 +201,6 @@ async function renderPDF(root,heading,source,prepare){
   clone.style.setProperty('--row',liveStyle.getPropertyValue('--row'));clone.style.setProperty('--default-table-size',liveStyle.getPropertyValue('--default-table-size'));
   host.append(clone);document.body.append(host);
   try{
-    prepare(clone);
     await Promise.all([...clone.querySelectorAll('img'),...headerImages].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));
     // Preserve the live view-only image widths, including the mobile scale.
     const liveImages=[...root.querySelectorAll('img')],cloneImages=[...clone.querySelectorAll('img')];
@@ -206,13 +213,27 @@ async function renderPDF(root,heading,source,prepare){
       Object.assign(img.style,{top:(box.top-liveOrigin.top)+'px',left:(box.left-liveOrigin.left)+'px',right:'auto',transform:'none',translate:'none',scale:'none',width:box.width+'px',height:box.height+'px',maxHeight:'none',maxWidth:'none'});
       img.style.setProperty('width',box.width+'px','important');
     });
+    // Restore the view-only grid spacers after the copy's pictures have
+    // decoded and their actual display widths have been resolved.
+    const step=parseFloat(liveStyle.getPropertyValue('--row'))||parseFloat(liveStyle.lineHeight)||32;
+    const ruleOffset=parseFloat(liveStyle.getPropertyValue('--rule-offset'))||5;
+    const ruleThickness=parseFloat(liveStyle.getPropertyValue('--rule-thickness'))||1;
+    prepare(clone,step);
     const origin=clone.getBoundingClientRect(),width=Math.max(240,Math.ceil(clone.scrollWidth),Math.ceil(origin.width)),headerH=(source.page.heading||headerImages.length||source.page.ink?.some?.(mark=>['header','paper'].includes(mark?.region)))?Math.max(75,headerRoot.offsetHeight):0;
     const headerRect=headerRoot.getBoundingClientRect(),headerScale=width/Math.max(1,headerRect.width);
     const titleRect=heading.parentElement.getBoundingClientRect();
     const titleArea=headerImages.length?{x:(titleRect.left-headerRect.left)*headerScale,y:titleRect.top-headerRect.top,w:titleRect.width*headerScale,h:titleRect.height}:{x:0,y:0,w:width,h:headerH};
     const titleCenter=titleArea.x+titleArea.w/2;
-    const pageBg=getComputedStyle(root.closest('.paper')).backgroundColor||'#fbfaf6',rule=getComputedStyle(root).getPropertyValue('--rule').trim()||'#bdc5c9',step=parseFloat(liveStyle.lineHeight)||32;
+    const pageBg=getComputedStyle(root.closest('.paper')).backgroundColor||'#fbfaf6',rule=getComputedStyle(root).getPropertyValue('--rule').trim()||'#bdc5c9';
     const rect=r=>({x:r.left-origin.left,y:r.top-origin.top+headerH,w:r.width,h:r.height});
+    const firstRule=headerH+step-ruleOffset,measure=document.createElement('canvas').getContext('2d');
+    const onRule=(r,s,el)=>{
+      // Table cells have their own borders, not the notebook's paper lines.
+      if(el.closest('table')||r.h<=0)return r;
+      const baseline=textBaseline(measure,r,s);
+      const row=Math.max(0,Math.round((baseline-firstRule)/step));
+      return {...r,y:r.y+firstRule+row*step-baseline};
+    };
     const commands=[],intervals=[],artworkIntervals=[],borders=[],backImages=[],frontImages=[];let maxY=headerH;
     const drawContained=(ctx,img,r)=>{
       const angle=Number(img.getAttribute('data-image-rotation'))||0;
@@ -249,7 +270,7 @@ async function renderPDF(root,heading,source,prepare){
       const s=getComputedStyle(el),dec=inheritedDecoration+' '+s.textDecorationLine,tag=el.tagName;
       if(s.display==='none'||s.visibility==='hidden')return;
       const r=rect(el.getBoundingClientRect());
-      if(visibleColor(s.backgroundColor))for(const box of el.getClientRects()){const b=rect(box);push(b,ctx=>{ctx.fillStyle=s.backgroundColor;ctx.fillRect(b.x,b.y,b.w,b.h);});}
+      if(visibleColor(s.backgroundColor))for(const box of el.getClientRects()){const raw=rect(box),b=s.display==='inline'&&tag!=='IMG'?onRule(raw,s,el):raw;push(b,ctx=>{ctx.fillStyle=s.backgroundColor;ctx.fillRect(b.x,b.y,b.w,b.h);});}
       if(tag==='IMG'){
         if(el.complete&&el.naturalWidth){
           protectArtwork(r);
@@ -281,7 +302,7 @@ async function renderPDF(root,heading,source,prepare){
           number++;
         }
         const label=el.dataset.checklist==='checked'?'☑':el.dataset.checklist==='unchecked'?'☐':parent.tagName==='OL'?number+'.':s.listStyleType==='circle'?'◦':s.listStyleType==='square'?'▪':'•';
-        const fs=parseFloat(s.fontSize),measure=document.createElement('canvas').getContext('2d');
+        const fs=parseFloat(s.fontSize);
         font(measure,el.dataset.checklist?{fontStyle:'normal',fontWeight:'400',fontSize:s.fontSize,fontFamily:'Arial, sans-serif'}:s);
         const markerWidth=measure.measureText(label).width;
         let left=r.x;
@@ -299,13 +320,22 @@ async function renderPDF(root,heading,source,prepare){
           fontFamily:el.dataset.checklist?'Arial, sans-serif':s.fontFamily,color:first?getComputedStyle(first.parentElement).color:s.color
         };
         // Keep the marker beside the first aligned text rectangle too.
-        if(el.hasAttribute('data-list-align')&&first){
+        let firstRect=null,firstStyle=null;
+        if(first){
           const range=document.createRange(),offset=first.data.search(/[^\s\u200b\u200c\u200d\u2060\ufeff]/u);
           range.setStart(first,offset);range.setEnd(first,offset+1);
           const firstBox=range.getBoundingClientRect();
-          if(firstBox.width)left=rect(firstBox).x;
+          if(firstBox.width){
+            firstStyle=getComputedStyle(first.parentElement);
+            firstRect=onRule(rect(firstBox),firstStyle,first.parentElement);
+            if(el.hasAttribute('data-list-align'))left=firstRect.x;
+          }
         }
-        const box={x:left-markerWidth-fs*.35,y:r.y+(parseFloat(s.lineHeight)-fs)/2,w:markerWidth,h:fs};
+        let box={x:left-markerWidth-fs*.35,y:r.y+(parseFloat(s.lineHeight)-fs)/2,w:markerWidth,h:fs};
+        if(firstRect){
+          // Markers share the first word's baseline even with mixed fonts.
+          box.y+=textBaseline(measure,firstRect,firstStyle)-textBaseline(measure,box,markerStyle);
+        }else box=onRule(box,markerStyle,el);
         push(box,ctx=>drawText(ctx,label,box.x,box.y,box.w,box.h,markerStyle,dec,null));
       }
       for(const child of el.childNodes){
@@ -316,7 +346,7 @@ async function renderPDF(root,heading,source,prepare){
         for(const match of parts){
           const start=match.index,end=start+match[0].length;range.setStart(child,start);range.setEnd(child,end);
           const boxes=[...range.getClientRects()];
-          const add=(t,b)=>{const z=rect(b);push(z,ctx=>drawText(ctx,t,z.x,z.y,z.w,z.h,s,dec,null),true);};
+          const add=(t,b)=>{const z=onRule(rect(b),s,el);push(z,ctx=>drawText(ctx,t,z.x,z.y,z.w,z.h,s,dec,null),true);};
           if(boxes.length===1)add(match[0],boxes[0]);
           else if(boxes.length>1){let pos=start;for(const ch of match[0]){range.setStart(child,pos);range.setEnd(child,pos+ch.length);for(const b of range.getClientRects())add(ch,b);pos+=ch.length;}}
         }
@@ -326,7 +356,13 @@ async function renderPDF(root,heading,source,prepare){
     visit(clone);
     backImages.sort((a,b)=>a.order-b.order);frontImages.sort((a,b)=>a.order-b.order);
     const safeInk=globalThis.NotebookInk?.sanitize(source.page.ink)||[];
-    const pageInk=globalThis.NotebookInk?.project(clone,safeInk)||[];
+    // Text-anchored ink follows the adjusted PDF text; free drawings keep
+    // their original page coordinates. Do not alter stored annotations.
+    const pageInk=globalThis.NotebookInk?.project(clone,safeInk,(r,node)=>{
+      const shifted=onRule({x:r.left,y:r.top+headerH,w:r.right-r.left,h:r.bottom-r.top},getComputedStyle(node.parentElement),node.parentElement);
+      const dy=shifted.y-headerH-r.top;
+      return {...r,top:r.top+dy,bottom:r.bottom+dy};
+    })||[];
     let headerInk=[];
     if(headerH&&safeInk.some(mark=>mark.region==='header')){
       const measureCanvas=document.createElement('canvas'),measureContext=measureCanvas.getContext('2d');
@@ -361,8 +397,7 @@ async function renderPDF(root,heading,source,prepare){
       ctx.translate(0,-top);
       const paperTop=top,paperBottom=top+fullHeight;
       ctx.fillStyle=rule;
-      const firstRule=headerH+step-5;
-      for(let y=firstRule+Math.max(0,Math.ceil((paperTop-firstRule)/step))*step;y<paperBottom;y+=step)ctx.fillRect(0,y,fullWidth,1);
+      for(let y=firstRule+Math.max(0,Math.ceil((paperTop-firstRule)/step))*step;y<paperBottom;y+=step)ctx.fillRect(0,y,fullWidth,ruleThickness);
       if(headerH&&headerH-1>=paperTop&&headerH-1<paperBottom)ctx.fillRect(0,headerH-1,fullWidth,1);
       // Never draw content from the next sheet into the blank section after
       // a protected row/image break, even though the paper itself continues.

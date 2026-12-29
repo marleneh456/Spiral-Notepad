@@ -32,7 +32,7 @@
     const r=box(rects.flatMap(p=>[[p.left,p.top],[p.right,p.bottom]]));
     return {...r,width:Math.max(1,r.right-r.left),height:Math.max(1,r.bottom-r.top)};
   }
-  function model(root){
+  function model(root,mapRect){
     const origin=root.getBoundingClientRect(),nodes=[],walker=root.ownerDocument.createTreeWalker(root,4);
     let value='',node;
     while((node=walker.nextNode())){
@@ -41,7 +41,7 @@
       value+=node.data;
     }
     const visible=root.ownerDocument.defaultView?.getComputedStyle(root).overflowX==='visible';
-    return {root,origin,nodes,value,width:Math.max(1,root.offsetWidth||origin.width,visible?root.scrollWidth||0:0)};
+    return {root,origin,nodes,value,mapRect,width:Math.max(1,root.offsetWidth||origin.width,visible?root.scrollWidth||0:0)};
   }
   // The editable title is an input rather than a text node. Model its
   // single line of text using the actual font metrics, and use the same
@@ -75,7 +75,7 @@
     }
     const range=m.root.ownerDocument.createRange();
     range.setStart(n.node,start);range.setEnd(n.node,end);
-    return [...range.getClientRects()].filter(r=>r.width>.1&&r.height>.1).map(r=>localRect(r,m.origin));
+    return [...range.getClientRects()].filter(r=>r.width>.1&&r.height>.1).map(r=>localRect(r,m.origin)).map(r=>m.mapRect?m.mapRect(r,n.node):r);
   }
   function lines(rects){
     const rows=[];
@@ -193,9 +193,9 @@
     if(a||breaks.length)mark.fallback=null;
     return sanitize([mark])[0]||null;
   }
-  function project(root,marks){
+  function project(root,marks,mapRect){
     if(!marks?.length)return [];
-    return projectModel(model(root),marks);
+    return projectModel(model(root,mapRect),marks);
   }
   function projectModel(m,marks){
     const out=[];

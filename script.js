@@ -752,45 +752,45 @@ function ruledFlowGap(bottom,origin,step){
   return remainder<.05||step-remainder<.05?0:step-remainder;
 }
 const ruledFlowBlocks=new Map(),ruledInlineImages=new Set();
-function syncInlinePictureRows(step){
+function syncInlinePictureRows(step,root=notes,inlineImages=ruledInlineImages){
   // A tall inline picture expands its native line box. Round that actual box
   // to whole paper rows so subsequent text (even in the same paragraph or
   // directly in #notes) doesn't drift between the ruled lines.
-  const inline=new Set([...notes.querySelectorAll('img')].filter(img=>imagePlacement(img)==='inline'&&fixedImageTop(img)===null&&!img.closest('table')));
-  for(const img of ruledInlineImages){if(!inline.has(img)){img.classList.remove('ruled-inline-picture');img.style.removeProperty('--ruled-inline-gap');ruledInlineImages.delete(img);}}
+  const inline=new Set([...root.querySelectorAll('img')].filter(img=>imagePlacement(img)==='inline'&&fixedImageTop(img)===null&&!img.closest('table')));
+  for(const img of inlineImages){if(!inline.has(img)){img.classList.remove('ruled-inline-picture');img.style.removeProperty('--ruled-inline-gap');inlineImages.delete(img);}}
   for(const img of inline){
     img.classList.add('ruled-inline-picture');
     const b=img.getBoundingClientRect(),height=img.style.transform?(img.offsetHeight||b.height):b.height;
     const gap=height>0?ruledFlowGap(height,0,step):0;
     const value=gap+'px';
     if(img.style.getPropertyValue('--ruled-inline-gap')!==value)img.style.setProperty('--ruled-inline-gap',value);
-    ruledInlineImages.add(img);
+    inlineImages.add(img);
   }
 }
 function clearRuledFlowBlock(el){
   el.classList.remove('ruled-flow-padding','ruled-flow-margin');
   el.style.removeProperty('--ruled-flow-gap');
 }
-function syncRuledFlowGrid(step){
-  syncInlinePictureRows(step);
+function syncRuledFlowGrid(step,root=notes,blocks=ruledFlowBlocks,inlineImages=ruledInlineImages){
+  syncInlinePictureRows(step,root,inlineImages);
   const targets=new Map();
   // Remove legacy image padding, including on blank lines that used to hold
   // an image. It was the source of drift after removing or relocating a photo.
   // No editable-text formatting tool sets vertical padding on these DIVs.
-  for(const div of notes.querySelectorAll('div[style]')){
+  for(const div of root.querySelectorAll('div[style]')){
     if(div.style.paddingBottom)div.style.removeProperty('padding-bottom');
   }
-  for(const table of notes.querySelectorAll('table')){
+  for(const table of root.querySelectorAll('table')){
     if(!table.parentElement.closest('table')){
       // Previous versions set this generated margin inline.
       if(table.style.marginBottom)table.style.removeProperty('margin-bottom');
       targets.set(table,'margin');
     }
   }
-  for(const img of notes.querySelectorAll('img')){
+  for(const img of root.querySelectorAll('img')){
     const placement=imagePlacement(img);
     if(overlayPlacement(placement)||fixedImageTop(img)!==null||img.closest('table'))continue;
-    if(img.parentElement===notes){
+    if(img.parentElement===root){
       if(placement==='block')targets.set(img,'margin');
       continue;
     }
@@ -798,8 +798,8 @@ function syncRuledFlowGrid(step){
     // paragraphs and list items. Whitespace/BRs/formatting in the same block
     // must be counted rather than assuming the image is the only child.
     let owner=img.parentElement;
-    while(owner&&owner!==notes&&!owner.matches('div,p,li,blockquote,h1,h2,h3,h4,h5,h6,[data-text-alignment]'))owner=owner.parentElement;
-    if(owner&&owner!==notes){
+    while(owner&&owner!==root&&!owner.matches('div,p,li,blockquote,h1,h2,h3,h4,h5,h6,[data-text-alignment]'))owner=owner.parentElement;
+    if(owner&&owner!==root){
       targets.set(owner,'padding');
       // A legacy block may hold both a picture and the user's next words.
       // Padding the whole block is too late: align the picture's own bottom
@@ -809,22 +809,22 @@ function syncRuledFlowGrid(step){
   }
   // Clean up previous view-only gaps when an image changes layout, is deleted,
   // is moved, or the active page changes. Never leave padding on a plain line.
-  for(const [el,mode] of ruledFlowBlocks){
-    if(!targets.has(el)||targets.get(el)!==mode){clearRuledFlowBlock(el);ruledFlowBlocks.delete(el);}
+  for(const [el,mode] of blocks){
+    if(!targets.has(el)||targets.get(el)!==mode){clearRuledFlowBlock(el);blocks.delete(el);}
   }
   // Split/duplicated markup can copy a view-only class before it has been
   // tracked. Remove gaps from every orphaned or untracked clone as well.
-  for(const el of notes.querySelectorAll('.ruled-flow-padding,.ruled-flow-margin')){
-    if(!targets.has(el)||ruledFlowBlocks.get(el)!==targets.get(el))clearRuledFlowBlock(el);
+  for(const el of root.querySelectorAll('.ruled-flow-padding,.ruled-flow-margin')){
+    if(!targets.has(el)||blocks.get(el)!==targets.get(el))clearRuledFlowBlock(el);
   }
-  const viewport=notes.parentElement;
-  const origin=viewport?.id==='notesViewport'?viewport.getBoundingClientRect().top+(viewport.clientTop||0):notes.getBoundingClientRect().top;
+  const viewport=root.parentElement;
+  const origin=viewport?.id==='notesViewport'?viewport.getBoundingClientRect().top+(viewport.clientTop||0):root.getBoundingClientRect().top;
   // Inner blocks must settle first, then their containing block, then later
   // siblings. This also handles table margins nested in a formatted paragraph.
   const ordered=[...targets].sort(([a],[b])=>a===b?0:a.contains(b)?1:b.contains(a)?-1:(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)?-1:1);
   for(const [el,mode] of ordered){
     const cssClass=mode==='padding'?'ruled-flow-padding':'ruled-flow-margin';
-    const prior=ruledFlowBlocks.get(el)===mode?(parseFloat(el.style.getPropertyValue('--ruled-flow-gap'))||0):0;
+    const prior=blocks.get(el)===mode?(parseFloat(el.style.getPropertyValue('--ruled-flow-gap'))||0):0;
     if(!el.classList.contains(cssClass))el.classList.add(cssClass);
     const box=el.getBoundingClientRect();
     // Padding is part of the measured border box; margins are not. Subtract
@@ -832,7 +832,7 @@ function syncRuledFlowGrid(step){
     const baseBottom=box.bottom-(mode==='padding'?prior:0);
     const gap=box.height>0?ruledFlowGap(baseBottom,origin,step):0;
     if(Math.abs(gap-prior)>.02||!el.style.getPropertyValue('--ruled-flow-gap'))el.style.setProperty('--ruled-flow-gap',gap+'px');
-    ruledFlowBlocks.set(el,mode);
+    blocks.set(el,mode);
   }
 }
 function layout({header=true,checkTables=true}={}) {
@@ -2088,7 +2088,12 @@ $('download').addEventListener('click', async () => {
     const name=heading.value.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').replace(/[. ]+$/g,'').slice(0,80);
     const suffix=tab.sheets.length>1?'-page-'+(tab.sheetIndex+1):'';
     const filename=(name||pageLabel(tab).replace(/[^a-z0-9 _-]/gi,'-')||'spiral-notes')+suffix+'.pdf';
-    const blob=await NotebookPDF.renderPDF(notes,heading,source,clone=>{for(const table of clone.querySelectorAll('table'))paintTable(table,true);});
+    const blob=await NotebookPDF.renderPDF(notes,heading,source,(clone,step)=>{
+      for(const table of clone.querySelectorAll('table'))paintTable(table,true);
+      // Saved HTML deliberately omits transient grid spacers. Rebuild those
+      // on the decoded PDF copy, using independent state (never the editor).
+      syncRuledFlowGrid(step,clone,new Map(),new Set());
+    });
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     message.textContent='PDF ready. Upload this PDF to restore its editable notes.';
   }catch(err){console.error(err);message.textContent='Could not create the PDF. Your notebook is unchanged.';}
