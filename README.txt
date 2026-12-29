@@ -723,3 +723,6 @@ PDF RULED TEXT ALIGNMENT FIX
 - Download page (.pdf) rebuilds the notebook's view-only image and table spacing in the export copy, after pictures have loaded at their actual display size. This stops text following artwork and tables from drifting off the ruled grid.
 - Body text, wrapped paragraphs, mixed font sizes, bullets, numbers and checkbox markers are drawn on the same ruled-line baselines, including on later PDF pages. Text highlights and text-anchored ink follow the adjusted export geometry. Headers and table-cell contents retain their own layout.
 - This only changes generated PDF appearance; the editor, stored notes, backup/sync format, and embedded editable page data are unchanged. Re-download an existing note to create a PDF with the fix.
+
+PDF TOP MARGIN UPDATE
+- Every newly exported PDF sheet has a half-inch (36 pt) top content margin, including continuation pages. The full-width ruled paper background and earlier baseline alignment fix are preserved. Page breaks account for the margin; oversized artwork can still use a taller sheet. No change to saved notes or editor layout.

@@ -187,6 +187,15 @@ function planPages(maxY,letterHeight,artwork,soft=[]){
   }
   return pages;
 }
+// Keep a physical half-inch of paper above the contents of every PDF sheet.
+// Reserve the margin before pagination so text and artwork are never forced
+// past the bottom edge. A tall-artwork sheet still grows as needed.
+function planExportPages(maxY,width,artwork,soft=[]){
+  const letterHeight=width*792/612,topMargin=width*36/612;
+  return planPages(maxY,letterHeight-topMargin,artwork,soft).map(page=>({
+    ...page,topMargin,fullHeight:page.height+topMargin
+  }));
+}
 /* Capture actual browser layout in a separate, inert copy. The live editor's
    selection, notes, and temporary cell highlights are never modified. */
 async function renderPDF(root,heading,source,prepare){
@@ -382,9 +391,9 @@ async function renderPDF(root,heading,source,prepare){
       if(r.bottom>r.top)intervals.push([Math.max(0,r.top+headerH-entry.mark.width),r.bottom+headerH+entry.mark.width]);
     }
     maxY=Math.max(maxY+12,Math.min(headerH+step*3,headerH+clone.scrollHeight));
-    const maxHeight=width*792/612,images=[];
-    for(const page of planPages(maxY,maxHeight,artworkIntervals,intervals)){
-      const {top,bottom}=page,height=bottom-top,fullWidth=width,fullHeight=page.height;
+    const images=[];
+    for(const page of planExportPages(maxY,width,artworkIntervals,intervals)){
+      const {top,bottom,topMargin,fullHeight}=page,height=bottom-top,fullWidth=width;
       // Retain standard Letter and original image scale whenever possible.
       // For especially tall artwork reduce raster resolution, not the
       // visible image size, to stay within typical mobile canvas limits.
@@ -394,13 +403,15 @@ async function renderPDF(root,heading,source,prepare){
       const paperColor=visibleColor(pageBg)?pageBg:'#fbfaf6';
       ctx.fillStyle=paperColor;ctx.fillRect(0,0,c.width,c.height);
       ctx.scale(c.width/fullWidth,c.height/fullHeight);
-      ctx.translate(0,-top);
-      const paperTop=top,paperBottom=top+fullHeight;
+      // Translate the entire page together: text, rules, pictures, tables
+      // and ink keep their relative positions and shared ruled baselines.
+      ctx.translate(0,topMargin-top);
+      const paperTop=top-topMargin,paperBottom=paperTop+fullHeight;
       ctx.fillStyle=rule;
       for(let y=firstRule+Math.max(0,Math.ceil((paperTop-firstRule)/step))*step;y<paperBottom;y+=step)ctx.fillRect(0,y,fullWidth,ruleThickness);
-      if(headerH&&headerH-1>=paperTop&&headerH-1<paperBottom)ctx.fillRect(0,headerH-1,fullWidth,1);
-      // Never draw content from the next sheet into the blank section after
-      // a protected row/image break, even though the paper itself continues.
+      if(headerH&&headerH-1>=top&&headerH-1<paperBottom)ctx.fillRect(0,headerH-1,fullWidth,1);
+      // Clip contents below the top margin and above the page break; the
+      // ruled paper background continues all the way to the sheet edges.
       ctx.save();ctx.beginPath();ctx.rect(0,top,width,height);ctx.clip();
       for(const cmd of backImages)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
       for(const cmd of commands)if(cmd.r.y+cmd.r.h>=top&&cmd.r.y<=bottom)cmd.draw(ctx);
