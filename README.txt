@@ -1,3 +1,6 @@
+PHONE RESTORE STABILITY UPDATE
+See SYNC-SETUP.md for important backup, deployment and phone restore instructions.
+
 STRAIGHT NAVY TEXT CURSOR
 ========================
 The notebook body and title use a straight navy-blue blinking caret.

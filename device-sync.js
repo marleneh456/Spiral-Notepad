@@ -3,6 +3,11 @@
 'use strict';
 const a=window.syncAdapter, LEGACY_MAX=96*1024*1024, INLINE=24*1024*1024, CHUNK=4*1024*1024, path=a.id+'/data.json', prefix='personalSync.v1.'+a.id+'.';
 const $=id=>document.getElementById('ds-'+id);
+const restorePendingKey=prefix+'restore-pending',reloadStatusKey=prefix+'reload-status';
+let pendingLocalRestore=false;try{pendingLocalRestore=localStorage.getItem(restorePendingKey)==='1';}catch{}
+function setRestorePending(value){pendingLocalRestore=value;try{if(value)localStorage.setItem(restorePendingKey,'1');else localStorage.removeItem(restorePendingKey);}catch{}}
+let reopening=false;function finishAndReload(message){reopening=true;status(message+' Reopening notebook…');try{sessionStorage.setItem(reloadStatusKey,message);}catch{}setTimeout(()=>location.reload(),300);}
+
 let conn=null, busy=false, conflict=null, retryAt=0, pointer=new Set(), resumeAfterRestore=false;
 const utf=s=>new TextEncoder().encode(s);
 const canonical=v=>JSON.stringify(v,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
@@ -13,14 +18,14 @@ const decode=s=>{const raw=atob(s.replace(/\s/g,'')),b=new Uint8Array(raw.length
 const status=s=>{$('status').textContent=s;const badge=document.querySelector?.('.app-name .offline');
  if(badge){let label=!navigator.onLine?'Offline':!conn?'Local':conflict?'Conflict':/^(Synced|Up to date)/.test(s)?'Synced':/^(Checking|Uploading|Downloading|Publishing|Saving)/.test(s)?'Syncing':'Online';badge.textContent=label;badge.dataset.syncState=label.toLowerCase();badge.title=s;}
  document.querySelectorAll('.ds-open').forEach(b=>{b.textContent='Device Sync'+(conflict?' (!)':conn?' •':'');b.title=s;});};
-function setBusy(v){busy=v;if(!v&&$('progress'))$('progress').hidden=true;for(const id of ['connect','disconnect','now','local','remote','upload','download','backup','restore'])$(id).disabled=v;}
+function setBusy(v){busy=v;if(!v&&$('progress'))$('progress').hidden=true;for(const id of ['connect','disconnect','now','local','remote','upload','download','backup','restore','close'])$(id).disabled=v;}
 function setConflict(v){conflict=v;$('conflict').hidden=!v;}
 function progress(done,total){
  const bar=$('progress');if(!bar)return;bar.hidden=false;bar.max=Math.max(1,total);bar.value=Math.max(0,done);
 }
 const key=()=>prefix+conn.repo.toLowerCase();
 function last(){try{return JSON.parse(localStorage.getItem(key())||'null');}catch{return null;}}
-function resumeAutomatic(){if(resumeAfterRestore){$('auto').checked=true;resumeAfterRestore=false;}}
+function resumeAutomatic(){if(resumeAfterRestore||pendingLocalRestore){$('auto').checked=true;resumeAfterRestore=false;}setRestorePending(false);}
 function remember(sha,h){try{localStorage.setItem(key(),JSON.stringify({sha,hash:h,format:3,at:new Date().toISOString()}));}catch{status('Synced, but local sync history could not be saved.');return false;}showLast();resumeAutomatic();return true;}
 function showLast(){const l=conn&&last();$('last').textContent=l?.at?'Last successful sync: '+new Date(l.at).toLocaleString():'';}
 async function req(p,{method='GET',body,missing=false,accept='application/vnd.github+json',raw=false}={}){
@@ -144,9 +149,9 @@ async function makeDescriptor(h,sheet){
 }
 async function downloadSheet(d){
  const bytes=new Uint8Array(d.stored);
- // Parallel reads only; GitHub Contents writes stay sequential.
- for(let i=0;i<d.parts.length;i+=2){
-  const group=d.parts.slice(i,i+2);
+ // One chunk at a time limits peak memory during mobile downloads.
+ for(let i=0;i<d.parts.length;i++){
+  const group=d.parts.slice(i,i+1);
   await Promise.all(group.map(async(c,j)=>{
    const part=await fetchPart(c);
    bytes.set(part,(i+j)*CHUNK);
@@ -156,8 +161,7 @@ async function downloadSheet(d){
  if(raw.length!==d.size||await digest(raw)!==d.hash)throw Error('Notebook page checksum mismatch. Local data unchanged.');
  return JSON.parse(new TextDecoder().decode(raw));
 }
-// A few parallel page downloads make the first phone sync much faster than
-// strictly serial HTTP requests. Limit large pages to avoid excessive RAM.
+// Keep automatic sync downloads sequential to limit memory on phones.
 let stagedRemote=null,stagedLeaves=new Map(),stagedBytes=0;
 function clearStaged(){stagedRemote=null;stagedLeaves.clear();stagedBytes=0;}
 async function materialize(remote,local){
@@ -171,14 +175,12 @@ async function materialize(remote,local){
  }
  let complete=0;progress(0,need.length);
  if(need.length)status(`Downloading pages 0/${need.length}…`);
- // Download groups with at most 3 small pages or one large page in flight.
+ // Download one page at a time.
  for(let i=0;i<need.length;){
-  const group=[];let bytes=0;
-  do{const item=need[i++];group.push(item);bytes+=item[1].size;}
-  while(i<need.length&&group.length<3&&bytes+need[i][1].size<=16*1024*1024);
+  const group=[need[i++]];
   const results=await Promise.allSettled(group.map(async([h,d])=>{
    const sheet=await downloadSheet(d);leaves.set(h,sheet);
-   if(stagedBytes+d.size<=48*1024*1024){stagedLeaves.set(h,sheet);stagedBytes+=d.size;}
+   if(stagedBytes+d.size<=8*1024*1024){stagedLeaves.set(h,sheet);stagedBytes+=d.size;}
    status(`Downloading pages ${++complete}/${need.length}…`);progress(complete,need.length);
   }));
   const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;
@@ -217,8 +219,34 @@ async function push(m,s,remote){
  const r=await req('/contents/'+path,{method:'PUT',body});if(!r.content?.sha)throw Error('GitHub did not confirm the save. Sync again.');
  lastRemote={sha:r.content.sha,repo:conn.repo,hash:s.plan.hash,entries:s.plan.entries,descriptors:new Map([...s.plan.leaves.keys()].map(h=>[h,descriptors.get(h)]))};setConflict(null);if(remember(r.content.sha,s.plan.hash))status('Synced to GitHub.');
 }
+async function pullStaged(m,s,remote){
+ const tx=await a.beginStagedRestore(s),next=new Map(),now=new Date().toISOString();
+ try{
+  let done=0,total=0;
+  for(const v of Object.values(remote.entries))if(v!=='1')for(const p of v.pages)total+=p.sheets.length;
+  progress(0,total);status(`Downloading and saving pages 0/${total}…`);
+  for(const [k,v] of Object.entries(remote.entries)){
+   if(v==='1'){next.set(k,'1');continue;}
+   const prior=s.data.entries[k],selected=new Map((prior?.pages||[]).map(p=>[p.id,p.sheetIndex]));
+   const pages=[];
+   for(const p of v.pages){
+    const refs=[];
+    for(const h of p.sheets){
+     const sh=s.plan.leaves.get(h)||await downloadSheet(remote.descriptors.get(h));
+     refs.push(await tx.put(sh));progress(++done,total);status(`Downloading and saving pages ${done}/${total}…`);await pause();
+    }
+    pages.push({...p,sheets:refs,sheetIndex:Math.max(0,Math.min(refs.length-1,selected.get(p.id)??p.sheetIndex??0))});
+   }
+   next.set(k,{...v,pages,activeTabId:pages.some(p=>p.id===prior?.activeTabId)?prior.activeTabId:v.activeTabId,updatedAt:now});
+  }
+  status('Finishing verified download…');await tx.commit(next);
+ }catch(e){await tx.abort().catch(()=>{});throw e;}
+ lastPlan=null;clearStaged();setConflict(null);remember(m.sha,remote.hash);
+ finishAndReload('Synced from GitHub. Reconnect to resume automatic sync.');
+}
 async function pull(m,s,remote,manual){
  if(!manual&&blocked())throw Error('New shared version available. Finish editing, then Sync Now.');
+ if(manual&&!remote.data){await pullStaged(m,s,remote);return;}
  const data=await materialize(remote,s.plan);s=await unchanged(s);
  if(!manual&&blocked())throw Error('Finish editing before downloading changes.');
  status('Saving downloaded notebook locally…');await pause();
@@ -228,8 +256,8 @@ async function pull(m,s,remote,manual){
 function blocked(){return pointer.size>0||a.interacting?.();}
 function markConflict(m,h,message){setConflict({sha:m?.sha||null,hash:h});status(message+' Download a backup on each device, then choose which version to keep.');}
 async function sync(mode='auto'){
- if(!conn||busy)return;
- if(mode==='auto'&&(!$('auto').checked||document.hidden||conflict||blocked()||Date.now()<retryAt))return;
+ if(!conn||busy||reopening)return;
+ if(mode==='auto'&&(pendingLocalRestore||!$('auto').checked||document.hidden||conflict||blocked()||Date.now()<retryAt))return;
  if(!navigator.onLine){status('Offline — local editing remains available.');return;}
  setBusy(true);status('Checking shared data…');
  try{
@@ -263,10 +291,10 @@ async function sync(mode='auto'){
   if(rc){await pull(m,s,remote,mode!=='auto');return;}
   if(lc){await push(m,s,remote);return;}
  }catch(e){status(navigator.onLine?(e.message||'Sync failed.'):'Offline — local editing remains available.');}
- finally{setBusy(false);}
+ finally{if(!reopening)setBusy(false);}
 }
 
-async function connect(){if(busy)return;const repo=$('repo').value.trim(),token=$('token').value.trim();if(!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)||/\/\.{1,2}$/.test(repo)||!token.startsWith('github_pat_')){status('Enter username/repository and a fine-grained personal access token.');return;}if(!isSecureContext||!crypto.subtle){status('Open the HTTPS GitHub Pages site to connect.');return;}conn={repo,token};lastRemote=null;clearStaged();setBusy(true);try{await verify();try{localStorage.setItem(prefix+'repo',repo);}catch{}$('token').value='';$('setup').hidden=true;$('connected').hidden=false;$('account').textContent='Connected to '+repo;setConflict(null);showLast();}catch(e){conn=null;status(e.message);return;}finally{setBusy(false);}await sync('manual');}
+async function connect(){if(busy)return;const repo=$('repo').value.trim(),token=$('token').value.trim();if(!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)||/\/\.{1,2}$/.test(repo)||!token.startsWith('github_pat_')){status('Enter username/repository and a fine-grained personal access token.');return;}if(!isSecureContext||!crypto.subtle){status('Open the HTTPS GitHub Pages site to connect.');return;}conn={repo,token};lastRemote=null;clearStaged();setBusy(true);try{await verify();try{localStorage.setItem(prefix+'repo',repo);}catch{}$('token').value='';$('setup').hidden=true;$('connected').hidden=false;$('account').textContent='Connected to '+repo;setConflict(null);showLast();}catch(e){conn=null;status(e.message);return;}finally{setBusy(false);}if(pendingLocalRestore){$('auto').checked=false;status('Restore complete. Choose Upload This Device only if this is your correct copy, or Download GitHub Copy.');return;}await sync('manual');}
 function disconnect(){conn=null;clearStaged();lastRemote=null;setConflict(null);$('setup').hidden=false;$('connected').hidden=true;$('token').value='';showLast();status('Disconnected. Local data is still saved.');}
 
 async function backup(){
@@ -289,47 +317,60 @@ async function backup(){
   const link=document.createElement('a');link.href=u;link.download=a.id+'-backup-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);status('Backup downloaded. Keep it private.');
  }catch(e){status(e.message);}finally{setBusy(false);}
 }
-async function parseRestore(file){
+async function parseRestore(file,callbacks){
  if(typeof Worker==='function'){
   let started=false;
   try{
-   return await new Promise((resolve,reject)=>{
-    let worker;try{worker=new Worker('notebook-restore-worker.js?v=fast-restore-4');}catch(e){return reject(Object.assign(Error('Could not start the backup reader.'),{fallback:true}));}
-    const entries=Object.create(null);let total=0,count=0;
-    const finish=(err,value)=>{worker.terminate();err?reject(err):resolve(value);};
-    worker.onerror=()=>finish(Object.assign(Error('Could not start the backup reader.'),{fallback:!started}));
-    worker.onmessage=e=>{
+   await new Promise((resolve,reject)=>{
+    let worker;try{worker=new Worker('notebook-restore-worker.js?v=mobile-restore-1');}catch(e){reject(Object.assign(Error('Backup worker unavailable.'),{fallback:true}));return;}
+    const finish=err=>{worker.terminate();err?reject(err):resolve();};
+    worker.onerror=()=>finish(Object.assign(Error('Backup worker stopped.'),{fallback:!started}));
+    worker.onmessage=async e=>{
      const m=e.data;
      try{
       if(m.type==='error')return finish(Error(m.message));
-      if(m.type==='done')return finish(null,{entries});
-      if(m.type==='start'){started=true;total=m.total;status(`Reading backup pages 0/${total}…`);progress(0,total);}
-      else if(m.type==='entry')entries[m.key]=m.value;
-      else if(m.type==='sheet'){entries[m.key].pages[m.i].sheets[m.j]=m.sheet;status(`Reading backup pages ${++count}/${total}…`);progress(count,total);}
+      if(m.type==='done')return finish();
+      if(m.type==='progress'){callbacks.progress(m.count,m.offset,m.total);return;}
+      started=true;
+      if(m.type==='sheet')await callbacks.sheet(m.key,m.i,m.j,m.sheet);
+      else if(m.type==='entry')await callbacks.entry(m.key,m.value);
       worker.postMessage({type:'ack'});
      }catch(err){finish(err);}
     };
     worker.postMessage({type:'restore',file});
-   });
-  }catch(e){if(!e.fallback&&started)throw e;if(!e.fallback&&e.message!=='Could not start the backup reader.')throw e;}
+   });return;
+  }catch(e){if(!e.fallback||started)throw e;}
  }
- // Offline/file URL and older browsers may not support Workers.
- status('Reading backup file…');await pause();return validate(JSON.parse(await file.text()));
+ // No full-file parse fallback: use the same streaming reader.
+ await globalThis.readNotebookBackup(file,callbacks);
 }
 async function restore(file){
  if(!file||busy)return;if(!confirm('Replace this device’s data with the backup? Download a current backup first if needed.'))return;
- setBusy(true);status('Reading backup…');await pause();
+ setBusy(true);status('Reading backup one page at a time…');await pause();
+ let tx,committed=false;
  try{
-  const s=await a.capture({allowUnsaved:true});confirmDiscard(s);const data=await parseRestore(file);a.validate(data);
-  await unchanged(s);status('Restoring to device storage…');await pause();
-  await a.apply(data,s,{progress:(i,n)=>status(`Restoring notepads ${i}/${n}…`)});
-  lastPlan=null;resumeAfterRestore=resumeAfterRestore||$('auto').checked;$('auto').checked=false;setConflict(null);
-  status(conn?'Restore complete. If this is your correct notebook, tap Upload This Device. Then download the GitHub copy on your other device.':'Restore complete. Connect to your private repository when ready to sync.');
- }catch(e){status(e.message);}finally{setBusy(false);}
+  const s=await a.capture({allowUnsaved:true});confirmDiscard(s);tx=await a.beginStagedRestore(s);
+  const refs=new Map(),next=new Map(),now=new Date().toISOString();
+  await parseRestore(file,{
+   async sheet(key,i,j,sh){let rows=refs.get(key);if(!rows)refs.set(key,rows=[]);if(!rows[i])rows[i]=[];rows[i][j]=await tx.put(sh);},
+   async entry(key,v){
+    if(v==='1'){next.set(key,'1');return;}
+    const rows=refs.get(key)||[];
+    const pages=v.pages.map((p,i)=>({...p,sheets:p.sheets.map((_,j)=>{const ref=rows[i]?.[j];if(!ref)throw Error('Missing restored page.');return ref;})}));
+    next.set(key,{...v,pages,updatedAt:now});refs.delete(key);
+   },
+   progress(count,offset,total){status(`Reading and saving backup · ${count} pages…`);progress(offset,total);}
+  });
+  status('Finishing restore…');await tx.commit(next);committed=true;
+  lastPlan=null;clearStaged();resumeAfterRestore=resumeAfterRestore||$('auto').checked;$('auto').checked=false;setRestorePending(true);setConflict(null);
+  finishAndReload('Restore complete. Verify your notebook before syncing.');
+ }catch(e){if(tx&&!committed)await tx.abort().catch(()=>{});status('Restore stopped: '+(e.message||'Storage unavailable.')+' Previous notes were not replaced.');}
+ finally{if(!committed)setBusy(false);}
 }
 
-const dialog=document.createElement('dialog');dialog.id='ds-dialog';dialog.innerHTML=`<div class="ds-head"><h2>Device Synchronization</h2><button id="ds-close" type="button" aria-label="Close">×</button></div><p>Use the same private GitHub data repository on your devices.</p><div id="ds-setup"><label>Private GitHub repository<input id="ds-repo" placeholder="username/website-apps-data" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>GitHub access token<input id="ds-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_…"></label><button id="ds-connect" type="button">Connect</button></div><div id="ds-connected" hidden><p id="ds-account"></p><label class="ds-check"><input id="ds-auto" type="checkbox" checked> Automatic sync (15 seconds)</label><div class="ds-grid"><button id="ds-now" type="button">Sync Now</button><button id="ds-disconnect" type="button">Disconnect</button></div><div class="ds-grid ds-direction"><button id="ds-upload" type="button">Upload This Device</button><button id="ds-download" type="button">Download GitHub Copy</button></div><div id="ds-conflict" hidden><p>Two versions exist. Back up first. Choosing a version replaces the other copy.</p><div class="ds-grid"><button id="ds-local" type="button">Keep this device</button><button id="ds-remote" type="button">Use GitHub copy</button></div></div></div><div class="ds-grid"><button id="ds-backup" type="button">Download Local Backup</button><button id="ds-restore" type="button">Restore Backup</button></div><input id="ds-file" type="file" accept=".json,application/json" hidden><progress id="ds-progress" max="1" value="0" hidden aria-label="Sync progress"></progress><p id="ds-status" role="status" aria-live="polite">Not connected. Local saving still works.</p><p id="ds-last"></p><small>Token is never saved permanently. Reconnect after a reload. Keep your repository private. Use Upload This Device on the device with your correct notes, then Download GitHub Copy on the other device. Back up both devices first. Browser and GitHub storage limits still apply. Update both devices before connecting.</small>`;document.body.append(dialog);status(navigator.onLine?'Not connected. Local saving still works.':'Offline — local editing remains available.');
-try{$('repo').value=localStorage.getItem(prefix+'repo')||'';}catch{}
-document.querySelectorAll('.ds-open').forEach(b=>b.onclick=()=>{if(!dialog.open)dialog.showModal();});$('close').onclick=()=>dialog.close();$('connect').onclick=connect;$('disconnect').onclick=disconnect;$('now').onclick=()=>sync('manual');$('upload').onclick=()=>{if(confirm('Upload this device as the shared version? This replaces the GitHub copy. Back up both devices first.'))sync('upload');};$('download').onclick=()=>{if(confirm('Download the latest GitHub copy and replace this device’s local notes? Back up this device first.'))sync('download');};$('local').onclick=()=>{if(confirm('Replace shared data with this device’s current version?'))sync('local');};$('remote').onclick=()=>{if(confirm('Replace local data with the GitHub version?'))sync('remote');};$('backup').onclick=backup;$('restore').onclick=()=>$('file').click();$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';restore(f);};$('auto').onchange=()=>{if($('auto').checked)sync('auto');};
+const dialog=document.createElement('dialog');dialog.id='ds-dialog';dialog.innerHTML=`<div class="ds-head"><h2>Device Synchronization</h2><button id="ds-close" type="button" aria-label="Close">×</button></div><p>Use the same private GitHub data repository on your devices.</p><div id="ds-setup"><label>Private GitHub repository<input id="ds-repo" placeholder="username/website-apps-data" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>GitHub access token<input id="ds-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_…"></label><button id="ds-connect" type="button">Connect</button></div><div id="ds-connected" hidden><p id="ds-account"></p><label class="ds-check"><input id="ds-auto" type="checkbox" checked> Automatic sync (15 seconds)</label><div class="ds-grid"><button id="ds-now" type="button">Sync Now</button><button id="ds-disconnect" type="button">Disconnect</button></div><div class="ds-grid ds-direction"><button id="ds-upload" type="button">Upload This Device</button><button id="ds-download" type="button">Download GitHub Copy</button></div><div id="ds-conflict" hidden><p>Two versions exist. Back up first. Choosing a version replaces the other copy.</p><div class="ds-grid"><button id="ds-local" type="button">Keep this device</button><button id="ds-remote" type="button">Use GitHub copy</button></div></div></div><div class="ds-grid"><button id="ds-backup" type="button">Download Local Backup</button><button id="ds-restore" type="button">Restore Backup</button></div><input id="ds-file" type="file" accept=".json,application/json" hidden><progress id="ds-progress" max="1" value="0" hidden aria-label="Sync progress"></progress><p id="ds-status" role="status" aria-live="polite">Not connected. Local saving still works.</p><p id="ds-last"></p><small>Token is never saved permanently. Reconnect after a reload. Keep your repository private. Use Upload This Device on the device with your correct notes, then Download GitHub Copy on the other device. Back up both devices first. Browser and GitHub storage limits still apply. Update both devices before connecting. Manual downloads and restores reopen the app after saving; reconnect with your token.</small>`;document.body.append(dialog);status(navigator.onLine?'Not connected. Local saving still works.':'Offline — local editing remains available.');
+try{$('repo').value=localStorage.getItem(prefix+'repo')||'';const msg=sessionStorage.getItem(reloadStatusKey);if(msg){sessionStorage.removeItem(reloadStatusKey);status(msg);}}catch{}
+if(pendingLocalRestore)$('auto').checked=false;
+document.querySelectorAll('.ds-open').forEach(b=>b.onclick=()=>{if(!dialog.open)dialog.showModal();});$('close').onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});$('connect').onclick=connect;$('disconnect').onclick=disconnect;$('now').onclick=()=>sync('manual');$('upload').onclick=()=>{if(confirm('Upload this device as the shared version? This replaces the GitHub copy. Back up both devices first.'))sync('upload');};$('download').onclick=()=>{if(confirm('Download the latest GitHub copy and replace this device’s local notes? Back up this device first.'))sync('download');};$('local').onclick=()=>{if(confirm('Replace shared data with this device’s current version?'))sync('local');};$('remote').onclick=()=>{if(confirm('Replace local data with the GitHub version?'))sync('remote');};$('backup').onclick=backup;$('restore').onclick=()=>$('file').click();$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';restore(f);};$('auto').onchange=()=>{if($('auto').checked)sync('auto');};
 document.addEventListener('pointerdown',e=>pointer.add(e.pointerId),true);for(const e of ['pointerup','pointercancel'])window.addEventListener(e,x=>pointer.delete(x.pointerId),true);window.addEventListener('blur',()=>pointer.clear());window.addEventListener('online',()=>{if(conn)sync('auto');else status('Not connected. Local saving still works.');});window.addEventListener('offline',()=>{status('Offline — local editing remains available.');});document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync('auto');});window.addEventListener('pageshow',()=>sync('auto'));window.addEventListener('focus',()=>sync('auto'));setInterval(()=>sync('auto'),15000);
 })();

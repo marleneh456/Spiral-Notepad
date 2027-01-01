@@ -5368,6 +5368,24 @@ window.syncAdapter={
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&Object.keys(s).length===2;},
  interacting(){return !!tabGesture||composingNotes||Date.now()-lastEditorTouch<3000||Date.now()-lastNavigationTouch<1000||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog');},
+ async beginStagedRestore(expected){
+   await bootReady;
+   if(!await this.unchanged(expected))throw Error('Notebook changed. Try again.');
+   syncApplying=true;workspace.inert=true;
+   try{
+     const tx=await store.beginRestore(expected.before);
+     return {
+       put:sheet=>tx.put(sheet),
+       commit:async next=>{
+         if(!await this.unchanged(expected))throw Error('Notebook changed during restore. Try again.');
+         await tx.commit(next);cachedSyncSnapshot=null;parsedSyncRecords.clear();
+         // Keep editing disabled until the clean reload drops old page objects.
+         unsavedSubject=false;clearQueuedAutoSave();externalChange=false;
+       },
+       abort:async()=>{try{await tx.abort();}finally{syncApplying=false;workspace.inert=false;}}
+     };
+   }catch(e){syncApplying=false;workspace.inert=false;throw e;}
+ },
  async apply(data,expected,{preserveNavigation=false,progress=()=>{}}={}){
    this.validate(data);await bootReady;
    if(!await this.unchanged(expected))throw Error('Notebook changed during download. Try again.');

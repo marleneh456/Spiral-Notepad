@@ -48,7 +48,7 @@ window.notebookStorage=(()=>{
     const rev=r.result??null;
     if(!force&&rev!==null&&rev===cacheRevision){finish(null);return;}
     readHeaders(s,physical=>{
-     const next=new Map(),sheetCache=new Map();
+     const next=new Map(),sheetCache=new Map(),reads=[];
      // Reuse bodies already held by this tab; never re-read untouched sheets.
      for(const [k,h] of headers){
       if(!split(h))continue;const v=cache.get(k);if(!v?.pages)continue;
@@ -62,10 +62,11 @@ window.notebookStorage=(()=>{
       h.data.pages.forEach((p,i)=>p.sheets.forEach((ref,j)=>{
        const old=sheetCache.get(ref);
        if(old!==undefined){body.pages[i].sheets[j]=old;return;}
-       const q=s.get(ref);q.onsuccess=safe(()=>{if(!q.result||typeof q.result.html!=='string')throw Error('A saved notebook page is missing. Restore a backup.');body.pages[i].sheets[j]=q.result;});
+       reads.push([ref,body.pages[i].sheets,j]);
       }));
      }
-     finish({next,physical,rev});
+     function readNext(i){if(i===reads.length){finish({next,physical,rev});return;}const [ref,target,j]=reads[i],q=s.get(ref);q.onsuccess=safe(()=>{if(!q.result||typeof q.result.html!=='string')throw Error('A saved notebook page is missing. Restore a backup.');target[j]=q.result;readNext(i+1);});}
+     readNext(0);
     },safe);
    });
   })).then(result=>{
@@ -83,6 +84,17 @@ window.notebookStorage=(()=>{
     if(mark.result!==undefined){if(rev.result===undefined)touch(s);finish(false);return;}
     for(const [k,v] of old){const q=s.get(k);q.onsuccess=safe(()=>{if(q.result===undefined&&v!==null)s.put(v,k);});}
     s.put('done',marker);touch(s);finish(true);
+   });
+  });
+  // A browser killed during staging may leave temporary records; remove
+  // only abandoned runs older than 48 hours, never a live restore.
+  await run('readwrite',(s,finish,safe)=>{
+   const q=s.openCursor(IDBKeyRange.bound('@restore-stage:','@restore-stage:\uffff'));
+   q.onsuccess=safe(()=>{const c=q.result;if(!c){finish(true);return;}
+    const m=c.value;if(m?.started<Date.now()-48*60*60*1000&&typeof m.prefix==='string'&&m.prefix.startsWith(sheetPrefix+'@restore-stage:')){
+     const r=s.openCursor(IDBKeyRange.bound(m.prefix,m.prefix+'\uffff'));
+     r.onsuccess=safe(()=>{const item=r.result;if(item){item.delete();item.continue();}else{c.delete();c.continue();}});
+    }else c.continue();
    });
   });
   await refresh(true);
@@ -165,6 +177,52 @@ window.notebookStorage=(()=>{
    cache=new Map(next);for(const [k,p] of prepared)cache.set(k,before.get(k)===next.get(k)?next.get(k):p.value);headers=newHeaders;cacheRevision=null;announce();
   });
  }
+ // Restore staging keeps incoming page bodies out of the live in-memory cache.
+ // The old headers remain untouched until a verified snapshot is committed.
+ async function beginRestore(before){
+  await refreshQueue.catch(()=>{});
+  if(before.size!==cache.size||[...before].some(([k,v])=>cache.get(k)!==v))throw Error('Local notes changed. Try again.');
+  const expectedRevision=cacheRevision;
+  const stage='@restore-stage:'+uid(),prefix=sheetPrefix+stage+':';
+  let serial=0,closed=false;
+  const existingSheets=new WeakMap(),retained=new Set();
+  for(const [k,h] of headers)if(split(h)){
+   const data=cache.get(k);
+   h.data.pages.forEach((p,i)=>p.sheets.forEach((id,j)=>{const sheet=data?.pages[i]?.sheets[j];if(sheet&&typeof sheet==='object')existingSheets.set(sheet,id);}));
+  }
+  await run('readwrite',(s,finish)=>{s.put({started:Date.now(),prefix},stage);finish(true);});
+  async function abort(){
+   if(closed)return;closed=true;
+   await run('readwrite',(s,finish,safe)=>{
+    const q=s.openCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+    q.onsuccess=safe(()=>{const c=q.result;if(c){c.delete();c.continue();}else{s.delete(stage);finish(true);}});
+   });
+  }
+  return {
+   async put(sheet){
+    if(closed||!sheet||typeof sheet.heading!=='string'||typeof sheet.html!=='string')throw Error('Invalid restore page.');
+    const reusable=existingSheets.get(sheet);if(reusable&&!retained.has(reusable)){retained.add(reusable);return reusable;}
+    const ref=prefix+(++serial);
+    await run('readwrite',(s,finish)=>{s.put(sheet,ref);finish(true);});return ref;
+   },
+   async commit(next){
+    if(closed)throw Error('Restore is closed.');
+    const expectedHeaders=new Map(headers);
+    const oldRefs=[...expectedHeaders.values()].flatMap(refs);
+    await mutate(()=>run('readwrite',(s,finish,safe)=>{
+     const req=s.get(revisionKey);req.onsuccess=safe(()=>{
+      if((req.result??null)!==expectedRevision)throw Error('Local notes changed during restore. Your notes were kept.');
+      for(const [k] of expectedHeaders)if(!next.has(k))s.delete(k);
+      for(const [k,v] of next)s.put(v==='1'?'1':{format:fmt,rev:uid(),data:v},k);
+      for(const id of oldRefs)if(!retained.has(id))s.delete(id);
+      s.delete(stage);touch(s);finish(true);
+     });
+    }));
+    closed=true;cache=new Map();headers=new Map();cacheRevision=null;announce();
+   },
+   abort
+  };
+ }
   // App-only clipboard. The key is deliberately outside isKey(), so it is
   // never included in notebook backups, sync snapshots or subject listings.
   const clipboardKey='@table-clipboard-v1';
@@ -182,5 +240,5 @@ window.notebookStorage=(()=>{
   const cutKey='@object-cut-clipboard-v1';
   function readCutClipboard(){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readonly'),req=tx.objectStore('notebooks').get(cutKey);tx.oncomplete=()=>resolve(req.result||null);tx.onabort=()=>reject(tx.error||Error('Clipboard read failed.'));}catch(e){reject(e);}});}
   function writeCutClipboard(payload){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readwrite');tx.objectStore('notebooks').put(payload,cutKey);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Clipboard write failed.'));}catch(e){reject(e);}});}
-  return {init,refresh,write,remove,replace,readTableClipboard,writeTableClipboard,readCutClipboard,writeCutClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
+  return {init,refresh,write,remove,replace,beginRestore,readTableClipboard,writeTableClipboard,readCutClipboard,writeCutClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
 })();
