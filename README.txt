@@ -1,3 +1,6 @@
+IPHONE LOADING SPEED UPDATE
+See SYNC-SETUP.md for deployment and memory-safe loading instructions.
+
 IPHONE LOW-MEMORY OPENING UPDATE
 See SYNC-SETUP.md for deployment, page chooser, and safe access instructions.
 

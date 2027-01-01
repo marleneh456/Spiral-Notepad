@@ -1,6 +1,6 @@
 /* Stream old and current JSON backups without parsing the entire file. */
 'use strict';
-importScripts('notebook-backup-stream.js?v=mobile-restore-1');
+importScripts('notebook-backup-stream.js?v=phone-speed-3');
 let ack=null;
 self.onmessage=async e=>{
  if(e.data?.type==='ack'){const done=ack;ack=null;done?.();return;}

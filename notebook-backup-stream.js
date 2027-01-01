@@ -1,7 +1,7 @@
 /* Stream JSON backups one sheet at a time (worker or main thread). */
 'use strict';
 globalThis.readNotebookBackup=async function(file,{sheet:sendSheet,entry:sendEntry,progress=()=>{}}){
- const decoder=new TextDecoder('utf-8',{fatal:true}),step=256*1024;
+ const decoder=new TextDecoder('utf-8',{fatal:true}),step=512*1024;
  let offset=0,buf='',pos=0,eof=false;
  const fail=()=>{throw Error('Invalid or damaged Spiral Notepad backup.');};
  async function refill(){
@@ -17,10 +17,13 @@ globalThis.readNotebookBackup=async function(file,{sheet:sendSheet,entry:sendEnt
  async function value(){
   const first=await ws();if(!first)fail();
   const compound=first==='{'||first==='[',quoted=first==='"';
-  let stack=[],inside=false,escape=false,parts=[],finished=false;
+  let stack=[],inside=false,escape=false,parts=[],finished=false;const special=/["\\]/g;
   while(await refill()){
    const start=pos;
    for(;pos<buf.length;pos++){
+    // Base64 pictures contain long runs of ordinary JSON string
+    // characters. Skip them using the engine's optimized string scan.
+    if(inside&&!escape){special.lastIndex=pos;const match=special.exec(buf);if(!match){pos=buf.length;break;}pos=match.index;}
     const c=buf[pos];
     if(inside){if(escape)escape=false;else if(c==='\\')escape=true;else if(c==='"'){inside=false;if(quoted){pos++;finished=true;break;}}continue;}
     if(c==='"'){inside=true;continue;}

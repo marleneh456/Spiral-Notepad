@@ -75,7 +75,20 @@ async function readLegacy(root){
  return validate(JSON.parse(new TextDecoder().decode(bytes)));
 }
 let lastPlan=null,lastRemote=null;
-const sheetHashes=new WeakMap();
+const sheetHashes=new WeakMap(),referenceHashes=new Map();
+function refHashKey(sheet){const ref=a.refOf?.(sheet);return ref?ref+'|'+(sheet.linkId||''):null;}
+function knownSheetHash(sheet){
+ const key=refHashKey(sheet);
+ return a.knownHash?.(sheet)||sheetHashes.get(sheet)||(key?referenceHashes.get(key):null)||null;
+}
+async function sheetHash(sheet){
+ let h=knownSheetHash(sheet);if(h)return h;
+ const body=await a.readSheet(sheet);h=await hash(canonical(body));sheetHashes.set(sheet,h);
+ const key=refHashKey(sheet);
+ if(key){if(referenceHashes.size>=10000)referenceHashes.clear();referenceHashes.set(key,h);}
+ return h;
+}
+
 const normalizedRecord=(v,sheets)=>({...v,activeTabId:v.pages[0]?.id||'',pages:v.pages.map((p,i)=>({...p,sheetIndex:0,sheets:sheets[i]}))});
 async function plan(data,cache=true){
  if(cache&&lastPlan?.data===data)return lastPlan;
@@ -86,8 +99,7 @@ async function plan(data,cache=true){
   for(const p of v.pages){
    const row=[];
    for(const sheet of p.sheets){
-    let h=sheetHashes.get(sheet);
-    if(!h){const body=await a.readSheet(sheet);h=await hash(canonical(body));sheetHashes.set(sheet,h);await pause();}
+    const h=await sheetHash(sheet);
     row.push(h);leaves.set(h,sheet);
    }sheets.push(row);
   }entries[k]=normalizedRecord(v,sheets);
@@ -222,18 +234,44 @@ async function push(m,s,remote){
 async function pullStaged(m,s,remote){
  const tx=await a.beginStagedRestore(s),next=new Map(),now=new Date().toISOString();
  try{
-  let done=0,total=0;
+  let done=0,total=0,reused=0;
+  // Verified hashes are persisted with sheet references. An unchanged page
+  // does not need to be downloaded or loaded into memory again.
+  const localKnown=new Map(s.plan?.leaves||[]);
+  for(const v of Object.values(s.data.entries))if(v!=='1')for(const p of v.pages)for(const sheet of p.sheets){const h=knownSheetHash(sheet);if(h)localKnown.set(h,sheet);}
   for(const v of Object.values(remote.entries))if(v!=='1')for(const p of v.pages)total+=p.sheets.length;
-  progress(0,total);status(`Downloading and saving pages 0/${total}…`);
+  progress(0,total);status(`Checking and saving pages 0/${total}…`);
   for(const [k,v] of Object.entries(remote.entries)){
    if(v==='1'){next.set(k,'1');continue;}
-   const prior=s.data.entries[k],selected=new Map((prior?.pages||[]).map(p=>[p.id,p.sheetIndex]));
+   const prior=s.data.entries[k],selected=new Map((prior?.pages||[]).map(p=>[p.id,p.sheetIndex])),priorPages=new Map((prior?.pages||[]).map(p=>[p.id,p]));
    const pages=[];
    for(const p of v.pages){
-    const refs=[];
-    for(const h of p.sheets){
-     const sh=s.plan?.leaves.get(h)||await downloadSheet(remote.descriptors.get(h));
-     refs.push(await tx.put(sh));progress(++done,total);status(`Downloading and saving pages ${done}/${total}…`);await pause();
+    const refs=[],old=priorPages.get(p.id);
+    async function resolvePage(h,j){
+     const known=localKnown.get(h);
+     if(known)return {sheet:known,reuse:true};
+     // First update of an older notebook: compare the matching local sheet
+     // one at a time only if its size is known and bounded.
+     const candidate=old?.sheets[j];
+     if(candidate&&!knownSheetHash(candidate)&&(a.isRef?.(candidate)?Number.isFinite(candidate.size)&&candidate.size<=8*1024*1024:candidate.html?.length<=8*1024*1024)){
+      if(await sheetHash(candidate)===h){localKnown.set(h,candidate);return {sheet:candidate,reuse:true};}
+     }
+     return {sheet:await downloadSheet(remote.descriptors.get(h)),reuse:false};
+    }
+    for(let j=0;j<p.sheets.length;){
+     const h=p.sheets[j],d=remote.descriptors.get(h),group=[{h,j}];j++;
+     // Two tiny new sheets can overlap their network waits without loading
+     // multiple large image-heavy pages. Keep big pages strictly serial.
+     if(a.lowMemory&&j<p.sheets.length&&!localKnown.has(h)&&!old?.sheets[j-1]){
+      const nextHash=p.sheets[j],nd=remote.descriptors.get(nextHash);
+      if(!localKnown.has(nextHash)&&!old?.sheets[j]&&d?.size<=1024*1024&&nd?.size<=1024*1024&&d?.stored<=1024*1024&&nd?.stored<=1024*1024){group.push({h:nextHash,j});j++;}
+     }
+     const results=await Promise.all(group.map(item=>resolvePage(item.h,item.j)));
+     for(let i=0;i<results.length;i++){
+      const result=results[i];refs.push(await tx.put(result.sheet,group[i].h));if(result.reuse)reused++;
+      progress(++done,total);status(`Saving pages ${done}/${total} · ${reused} reused…`);
+     }
+     await pause();
     }
     pages.push({...p,sheets:refs,sheetIndex:Math.max(0,Math.min(refs.length-1,selected.get(p.id)??p.sheetIndex??0))});
    }
@@ -242,7 +280,7 @@ async function pullStaged(m,s,remote){
   status('Finishing verified download…');await tx.commit(next);
  }catch(e){await tx.abort().catch(()=>{});throw e;}
  lastPlan=null;clearStaged();setConflict(null);remember(m.sha,remote.hash);
- if(a.lowMemory){await a.reopenAfterStage();status('Synced from GitHub. Choose a page to open.');}else finishAndReload('Synced from GitHub. Reconnect to resume automatic sync.');
+ if(a.lowMemory){await a.reopenAfterStage();status(`Synced from GitHub. Choose a page to open.`);}else finishAndReload('Synced from GitHub. Reconnect to resume automatic sync.');
 }
 async function pull(m,s,remote,manual){
  if(!manual&&blocked())throw Error('New shared version available. Finish editing, then Sync Now.');
@@ -330,7 +368,7 @@ async function parseRestore(file,callbacks){
   let started=false;
   try{
    await new Promise((resolve,reject)=>{
-    let worker;try{worker=new Worker('notebook-restore-worker.js?v=mobile-restore-1');}catch(e){reject(Object.assign(Error('Backup worker unavailable.'),{fallback:true}));return;}
+    let worker;try{worker=new Worker('notebook-restore-worker.js?v=phone-speed-3');}catch(e){reject(Object.assign(Error('Backup worker unavailable.'),{fallback:true}));return;}
     const finish=err=>{worker.terminate();err?reject(err):resolve();};
     worker.onerror=()=>finish(Object.assign(Error('Backup worker stopped.'),{fallback:!started}));
     worker.onmessage=async e=>{

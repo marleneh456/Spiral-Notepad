@@ -497,7 +497,7 @@ function sanitizeHeaderMedia(value){
       return {src:item.src,alt:typeof item.alt==='string'?item.alt.slice(0,180):'Header image',position,size,...(Number.isFinite(item.titleSpace)?{titleSpace:Math.max(5,Math.min(100,Math.round(item.titleSpace)))}:{}),layer:item.layer==='front'?'front':'behind',...(position==='free'?{x:Number.isFinite(item.x)?Math.max(0,Math.min(100,item.x)):0,y:Number.isFinite(item.y)?Math.max(0,Math.min(100,item.y)):0}:{}),...(normalizeArtworkRotation(item.rotation)?{rotation:normalizeArtworkRotation(item.rotation)}:{}),...((position==='next'||position==='next-left')?{anchor:Number.isInteger(item.anchor)?Math.max(0,Math.min(160,item.anchor)):160}:{})};
     });
 }
-function cleanHTML(html, exported=false) {
+function cleanHTML(html, exported=false, asFragment=false) {
   const template = document.createElement('template'); template.innerHTML = html;
   // Cursor bookmarks are transient, never saved or copied to another page.
   const comments=document.createTreeWalker(template.content,NodeFilter.SHOW_COMMENT),temporary=[];
@@ -550,7 +550,7 @@ function cleanHTML(html, exported=false) {
     }
   }
   refreshListAlignment(template.content);
-  return template.innerHTML;
+  return asFragment?{html:template.innerHTML,fragment:template.content}:template.innerHTML;
 }
 // Each divider owns a separate header, rich-text document and color.
 const tabPalette = ['#e6a0a0','#a8d8ef','#f5d98c','#b8dab0','#cbb9e9','#f2b68d','#96d9d2','#edb6d2','#bdc9d5','#f0e7d4'];
@@ -654,7 +654,7 @@ async function openMobilePage(page,saveOnLoad=true){
   let payload=currentState();
   if(externalChange||deletedHere)throw Error('This notepad changed in another window. Reload before opening another page.');
   if(!lastStoredRaw||!lastPayload||!sameNotebookValue(payload,lastPayload)){
-   lastStoredRaw=await store.write(storageKey,{...payload,updatedAt:new Date().toISOString()},lastStoredRaw,deletedPrefix+subjectId);
+   lastStoredRaw=await store.write(storageKey,{...compactUnchangedPayload(payload),updatedAt:new Date().toISOString()},lastStoredRaw,deletedPrefix+subjectId);
   }
   // Release inactive HTML and image objects before loading another sheet.
   for(const p of pages){
@@ -670,8 +670,8 @@ async function openMobilePage(page,saveOnLoad=true){
   if(!raw||typeof raw.html!=='string')throw Error('The selected page is unavailable.');
   page.sheets[page.sheetIndex]=normalizeSavedSheet(raw);
   mobilePickerVisible=false;mobilePicker.hidden=true;workspace.style.display='';
-  lastPayload=currentState();browserStatus('Saved','Saved on this device');
   renderPage(page,false);
+  lastPayload=currentState();browserStatus('Saved','Saved on this device');
   return true;
  }catch(err){
   console.error(err);showMobilePicker('Could not open this page: '+(err.message||'Try another page.')+' Your saved notes have not been erased.');return false;
@@ -687,7 +687,12 @@ function renderPage(page,saveOnLoad=true) {
   clearTableSelection(); closeTableMenu(); activeCell=null; savedRange=null;
   const selection=window.getSelection(); if(selection?.rangeCount&&inNotes(selection.getRangeAt(0)))selection.removeAllRanges();
   activeTabId=page.id;const sheet=activeSheet();headingViewport.scrollLeft=0;notesViewport.scrollLeft=0;
-  heading.value=sheet.heading;restoreHeaderStyle(sheet.headerStyle);notes.innerHTML=safeSheetHTML(sheet);
+  heading.value=sheet.heading;restoreHeaderStyle(sheet.headerStyle);
+  if(lowMemory){
+    const cleaned=cleanHTML(sheet.html,false,true);sheet.html=cleaned.html;safeSheetCache.set(sheet,sheet.html);
+    for(const img of cleaned.fragment.querySelectorAll('img'))img.decoding='async';
+    notes.replaceChildren(cleaned.fragment);
+  }else notes.innerHTML=safeSheetHTML(sheet);
   resetContentTracking(sheet);
   setFontFamily(notes,sheet.noteFamily);
   for(const [el,value,isHeader] of [[heading,sheet.headerSize,true],[notes,sheet.noteSize,false]]){
@@ -740,6 +745,20 @@ function restore() {
 function currentState(){
  return {version:13,pages:pages.map(p=>({...p,sheets:p.sheets.map(sh=>({...sh, ...(sh.headerStyle?{headerStyle:{...sh.headerStyle}}:{})}))})),activeTabId,tabSerial,subjectName};
 }
+// Mobile navigation often changes only the selected tab/page. Keep the
+// saved body reference instead of cloning a large, unchanged HTML string.
+function compactUnchangedPayload(payload){
+ if(!lowMemory||!lastPayload||!lastStoredRaw)return payload;
+ const prev=new Map(lastPayload.pages.map(p=>[p.id,p])),saved=new Map(lastStoredRaw.pages.map(p=>[p.id,p]));
+ const used=new Set(payload.pages.flatMap(p=>p.sheets.map(store.refOf).filter(Boolean)));
+ return {...payload,pages:payload.pages.map(p=>{
+  const previous=prev.get(p.id),stored=saved.get(p.id);
+  return {...p,sheets:p.sheets.map((sh,i)=>{
+   const ref=stored?.sheets[i],old=previous?.sheets[i];
+   if(!store.isRef(sh)&&store.isRef(ref)&&!used.has(store.refOf(ref))&&old&&!store.isRef(old)&&sameNotebookValue(sh,old)){used.add(store.refOf(ref));return ref;}return sh;
+  })};
+ })};
+}
 function clearQueuedAutoSave(){
   clearTimeout(autoSaveTimer);autoSaveTimer=0;autoSaveStarted=0;autoSaveQueued=false;
 }
@@ -770,7 +789,7 @@ function save(revealTabs = true, refreshVisual = true) {
       while(pendingSave!==null){
         const next=pendingSave;pendingSave=null;
         if(lastPayload&&sameNotebookValue(next,lastPayload))continue;
-        const raw={...next,updatedAt:new Date().toISOString()};
+        const raw={...compactUnchangedPayload(next),updatedAt:new Date().toISOString()};
         try{lastStoredRaw=await store.write(storageKey,raw,lastStoredRaw,deletedPrefix+subjectId);lastPayload=next;storageFailure=null;}
         catch(err){storageFailure=err;pendingSave=null;if(/changed|deleted/.test(err.message||''))externalChange=true;browserStatus('Unsaved','Could not save locally — '+(externalChange?'notepad changed in another window.':'browser storage is full or unavailable.')+' Download your pages before closing.');return;}
       }
@@ -940,8 +959,8 @@ function runScheduledView(){
 function scheduleViewRefresh(flags={layout:true,header:true,checkTables:true}){
   for(const [key,value] of Object.entries(flags))if(key!=='typing'&&value)viewFlags[key]=true;
   if(viewFrame)return;
-  if(viewTimer){if(flags.typing||!flags.layout)return;clearTimeout(viewTimer);viewTimer=0;}
-  const delay=flags.typing?Math.max(0,VIEW_INTERVAL-(performance.now()-lastViewLayout)):0;
+  if(viewTimer){if(lowMemory||flags.typing||!flags.layout)return;clearTimeout(viewTimer);viewTimer=0;}
+  const delay=(flags.typing||(lowMemory&&flags.layout))?Math.max(0,(lowMemory?150:VIEW_INTERVAL)-(performance.now()-lastViewLayout)):0;
   const frame=()=>{viewTimer=0;viewFrame=requestAnimationFrame(runScheduledView);};
   if(delay>1)viewTimer=setTimeout(frame,delay);else frame();
 }
@@ -1981,6 +2000,16 @@ function parseMarkdownPage(source, filename) {
   for(const el of fragment.querySelectorAll('hr')) {const block=document.createElement('div');block.textContent='────────';el.replaceWith(block);}
   return {heading:title,html:cleanHTML(template.innerHTML),missingImages};
 }
+const optionalFeatures=new Map();
+function loadOptionalFeature(name,source){
+ if(globalThis[name])return Promise.resolve(globalThis[name]);
+ if(optionalFeatures.has(name))return optionalFeatures.get(name);
+ const promise=new Promise((resolve,reject)=>{
+  const el=document.createElement('script');el.src=source;el.onload=()=>globalThis[name]?resolve(globalThis[name]):reject(Error(name+' unavailable.'));
+  el.onerror=()=>reject(Error('Could not load '+name+'. Try again.'));document.head.append(el);
+ }).catch(err=>{optionalFeatures.delete(name);throw err;});
+ optionalFeatures.set(name,promise);return promise;
+}
 // PDFs created here carry the original editable notebook page. External PDFs
 // can be opened as page images or as editable extracted text.
 function choosePDFImport(){
@@ -2008,6 +2037,7 @@ markdownFile.addEventListener('change',async()=>{
   try{
     let imported=[],description='';
     if(isPDF){
+      await loadOptionalFeature('NotebookPDF','notebook-pdf-fullbleed.js?v=pdf-top-bottom-margins-1');
       pdf=await NotebookPDF.openPDF(file);
       let embedded=null;try{embedded=await NotebookPDF.readSource(pdf);}catch(error){console.warn('Optional notebook attachment could not be read.',error);}
       if(embedded){imported=[sanitizePDFPage(embedded)];description='Editable notebook page restored.';}
@@ -2024,7 +2054,7 @@ markdownFile.addEventListener('change',async()=>{
         }
         description=imported.length+' PDF page(s) imported '+(mode==='image'?'as images.':'as editable text.');
       }
-    }else{imported=[parseMarkdownPage(await file.text(),file.name)];description='Markdown backup opened.';}
+    }else{await loadOptionalFeature('marked','markdown-parser.js');imported=[parseMarkdownPage(await file.text(),file.name)];description='Markdown backup opened.';}
     if(activePage()!==tab||activeSheet()!==sheet||syncApplying||externalChange||deletedHere){message.textContent='The notebook changed. Please upload the file again.';return;}
     snapshotPage();
     const occupied=Boolean(heading.value.trim()||notes.innerText.trim()||notes.querySelector('img,table')||sheet.ink?.length||sheet.headerMedia?.length);
@@ -2127,8 +2157,10 @@ function exportMarkdownPage() {
   return encodeWhitespace(title.outerHTML)+'\n\n'+encodeWhitespace(body.outerHTML)+'\n';
 }
 $('download').addEventListener('click', async () => {
-  const button=$('download'),message=$('importMessage');button.disabled=true;message.hidden=false;message.textContent='Creating PDF…';
+  const button=$('download'),message=$('importMessage'),clickedSheet=activeSheet();button.disabled=true;message.hidden=false;message.textContent='Creating PDF…';
   try{
+    await loadOptionalFeature('NotebookPDF','notebook-pdf-fullbleed.js?v=pdf-top-bottom-margins-1');
+    if(activeSheet()!==clickedSheet)throw Error('Page changed while loading the PDF tools. Try again.');
     const tab=activePage();cancelScheduledView();
     for(const table of notes.querySelectorAll('table'))paintTable(table);
     layout();updateWordCount();snapshotPage();
@@ -5424,7 +5456,7 @@ function sameNotebookValue(a,b){
  return keys.length===other.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameNotebookValue(a[k],b[k]));
 }
 window.syncAdapter={
- id:'spiral-notepad',lowMemory,readSheet:sheet=>store.readSheet(sheet),isRef:sheet=>store.isRef(sheet),
+ id:'spiral-notepad',lowMemory,readSheet:sheet=>store.readSheet(sheet),isRef:sheet=>store.isRef(sheet),knownHash:sheet=>store.knownHash(sheet),refOf:sheet=>store.refOf(sheet),
  async snapshot(){
    return (await this.capture()).data;
  },
@@ -5476,7 +5508,7 @@ window.syncAdapter={
    try{
      const tx=await store.beginRestore(expected.before);
      return {
-       put:sheet=>tx.put(sheet),
+       put:(sheet,verifiedHash)=>tx.put(sheet,verifiedHash),
        commit:async next=>{
          if(!await this.unchanged(expected))throw Error('Notebook changed during restore. Try again.');
          await tx.commit(next);cachedSyncSnapshot=null;parsedSyncRecords.clear();
