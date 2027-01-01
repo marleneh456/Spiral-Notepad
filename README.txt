@@ -1,3 +1,6 @@
+FLOATING TOOLBOX SECTIONS UPDATE
+See FLOATING-TOOLS.md for individual draggable and resizable panels.
+
 IPHONE LOADING SPEED UPDATE
 See SYNC-SETUP.md for deployment and memory-safe loading instructions.
 
