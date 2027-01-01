@@ -5500,7 +5500,7 @@ window.syncAdapter={
    }
  },
  empty(d){const keys=Object.keys(d.entries);if(!keys.length)return true;if(keys.length!==1||keys[0]!==mainStorageKey)return false;const v=d.entries[mainStorageKey],p=v.pages[0],s=p?.sheets[0];return v.subjectName==='Main notepad'&&v.pages.length===1&&p.sheets.length===1&&p.label==='Header'&&p.color===tabPalette[0]&&p.id==='page-1'&&v.tabSerial===1&&!s.heading&&!s.html&&!store.isRef(s)&&Object.keys(s).length===2;},
- interacting(){return mobileLoading||!!tabGesture||composingNotes||Date.now()-lastEditorTouch<3000||Date.now()-lastNavigationTouch<1000||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog');},
+ interacting(){return globalThis.NotebookToolPanels?.isDragging()||mobileLoading||!!tabGesture||composingNotes||Date.now()-lastEditorTouch<3000||Date.now()-lastNavigationTouch<1000||[...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='ds-dialog');},
  async beginStagedRestore(expected){
    await bootReady;
    if(!await this.unchanged(expected))throw Error('Notebook changed. Try again.');

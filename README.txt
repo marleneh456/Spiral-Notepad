@@ -1,3 +1,6 @@
+UPDATE: TOUCH-SCREEN DRAG AND RESIZE FIX
+Floating toolbox movement now supports native touch and pointer events, recovers from interrupted gestures, responds immediately when leaving screen edges, and has a larger phone resize handle. See FLOATING-TOOLS.md.
+
 FLOATING TOOLBOX SECTIONS UPDATE
 See FLOATING-TOOLS.md for individual draggable and resizable panels.
 
