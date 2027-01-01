@@ -1,3 +1,6 @@
+IPHONE LOW-MEMORY OPENING UPDATE
+See SYNC-SETUP.md for deployment, page chooser, and safe access instructions.
+
 PHONE RESTORE STABILITY UPDATE
 See SYNC-SETUP.md for important backup, deployment and phone restore instructions.
 

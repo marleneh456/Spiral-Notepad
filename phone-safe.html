@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spiral Notepad — Safe Access</title>
+<link rel="stylesheet" href="style.css?v=phone-low-memory-2">
+<script>window.NOTEBOOK_SAFE_MODE=true;</script>
+<script src="notebook-storage.js?v=phone-low-memory-2" defer></script>
+<script src="phone-safe.js?v=phone-low-memory-2" defer></script>
+</head>
+<body>
+<main class="mobile-page-picker">
+<h1>Spiral Notepad — Safe Access</h1>
+<p>If the regular editor struggles to open, use this read-only view to access one saved page without loading its pictures.</p>
+<label>Notepad<select id="safeBook" disabled></select></label>
+<label>Tab<select id="safeTab" disabled></select></label>
+<label>Page<select id="safePage" disabled></select></label>
+<button type="button" id="safePreview" disabled>Preview page text</button>
+<button type="button" id="safeDownload" disabled>Download selected page data</button>
+<button type="button" id="safeBackup" disabled>Download all notes backup</button>
+<p id="safeStatus" role="status">Opening storage…</p>
+<section id="safeResult" hidden><h2 id="safeTitle"></h2><p id="safeText" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></section>
+<a href="./?v=phone-low-memory-2">Return to regular editor</a>
+</main>
+</body>
+</html>

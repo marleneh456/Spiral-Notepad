@@ -1,37 +1,33 @@
-# Spiral Notepad — phone restore stability update
+# Spiral Notepad — iPhone low-memory opening
 
-## Before updating
+## Important: keep your notes safe
+- Make a fresh private JSON backup from the laptop (Device Sync → Download Local Backup).
+- If the iPhone has unique notes, preserve them before replacing the phone's data.
+- Do not clear Safari website data, delete your GitHub repository, or switch to a different website address/domain. Your saved data is tied to the original website origin.
 
-1. On your laptop, open Device Sync → Download Local Backup. Keep the JSON backup private.
-2. If your phone has notes that are not on the laptop, save those separately before replacing its data. If the phone crashes during backup, do not erase it.
-3. Keep the original website URL, both GitHub repositories and your existing GitHub token. Do not clear Safari website data.
+## Deploy the update
+1. Extract this ZIP and copy the contents of its Spiral-Notepad folder into your existing public GitHub Pages project, replacing matching files.
+2. Keep your existing .git folder and private data repository. Include all files, including phone-safe.html and phone-safe.js.
+3. Commit, push, and wait until GitHub Pages finishes deploying.
+4. Close old Spiral Notepad tabs on the phone. Open the SAME website URL with `?v=phone-low-memory-2` appended to the end, so the browser requests the current version without clearing its stored notes.
+5. The iPhone should show a notepad, tab, and page chooser. Select the page and tap **Open Page**. The usual editor opens for that one page. Use **Choose Page** in the toolbar to return to the chooser.
 
-## Update the existing website
+## Synchronize from your laptop
+Only if the laptop has the correct, complete copy:
+1. Laptop: Device Sync → connect to the existing private repo → Upload This Device. Wait for Synced to GitHub or Up to date.
+2. Phone: Device Sync → connect to the same repo → Download GitHub Copy. Confirm after saving any unique phone data.
+3. Keep the phone in the app, on Wi-Fi, until the download finishes. The phone returns to the page chooser, using the same connection.
+4. Verify your notes. On the phone, automatic sync starts disabled after connecting: enable it only after verifying the data, or keep it off and manually sync as needed.
 
-Extract this ZIP. Copy the contents of the Spiral-Notepad folder over the files in your existing public GitHub Pages project. Keep your existing .git folder. Make sure the new notebook-backup-stream.js and notebook-restore-worker.js files are included. Commit and push, wait for GitHub Pages, and refresh the website on both devices. Close any older Spiral Notepad tabs.
+## Emergency access
+If the regular editor still has trouble opening, open `phone-safe.html` at the existing website URL (for example, if you visit `https://username.github.io/Spiral-Notepad/`, use `https://username.github.io/Spiral-Notepad/phone-safe.html`). This lightweight, read-only recovery screen lists saved notepads and pages without opening the full editor. It supports text preview and private JSON backup of saved notes. Preview omits pictures; backups retain the original data. It will not replace or delete your notes.
 
-## Recommended: transfer from laptop to iPhone through GitHub
-
-Only proceed if your laptop has the correct and complete copy.
-
-1. Laptop: Device Sync → Connect to your existing private data repository.
-2. Laptop: Upload This Device → confirm, and wait for Synced to GitHub (or Up to date).
-3. Phone: close other browser tabs, connect to Wi-Fi, open your updated website, and connect to the same private repository.
-4. Phone: Device Sync → Download GitHub Copy. Confirm only after preserving unique phone notes. Keep Safari open in the foreground.
-5. Wait for download and page-saving progress to finish. The app reopens itself after committing the verified notebook. Open Device Sync to see the completion status and reconnect with your token to resume syncing.
-6. Open a few tabs or pages and verify the notebook. Do not upload an older or incomplete phone copy to GitHub.
-
-If you have a laptop JSON backup instead, on the updated phone choose Device Sync → Restore Backup and select the file. The app reads and stages one sheet at a time, validates the complete file, commits it and reloads. Automatic sync is paused until you explicitly choose the correct shared version or successfully sync. Keep the original backup.
-
-## What changed
-
-- The local JSON backup format remains compatible. The reader now scans file slices, validates each sheet, and writes it to IndexedDB in a short transaction. No full-backup JSON.parse or second full in-memory notebook is used during file restore.
-- Manual downloads of the current version-3 GitHub format verify and save one sheet at a time, one chunk per request; unchanged local sheets can be reused. Version-1/2 legacy GitHub snapshots remain readable through the previous compatibility path.
-- The previous notebook stays active in storage until all incoming pages and metadata have been validated and the final headers are committed atomically. Errors or a changed local revision reject the replacement. Interrupted temporary data can remain until the next cleanup (stages older than 48 hours are removed when opening the app).
-- The app reopens after successful staged restore/download to release the old notebook from memory. GitHub credentials remain in memory only, so reconnect afterward.
-- The initial IndexedDB re-read and automatic cloud downloads are now sequential. The existing editor still loads saved sheet content into memory; a very large notebook or single image-heavy page can still exceed iPhone Safari memory or browser storage limits. If the phone still closes, send the backup file size and tell us which action crashes: Restore Backup, Download GitHub Copy, or opening a page.
-- Updates do not compress, resize, or remove your stored images or text. Staging may temporarily require extra browser storage.
+## Changes
+- Phone/iPad startup reads small notebook metadata records without reading sheet bodies. Opening a page retrieves that sheet only; switching pages saves the previous state before releasing its HTML and loading the selected page.
+- Page headings and link IDs are saved as small metadata alongside page references. For older data without this metadata, the chooser may show generic tab/page names until pages are edited or downloaded through the updated version. The original heading remains present in its sheet.
+- Current GitHub snapshots and local JSON backups still use their compatible formats. On mobile, explicit downloads stage verified page bodies one at a time without hashing all existing pages first. On-device sync/backup loads each page body as needed. Restore atomically activates the full validated data set. Desktop keeps its full editor and prior restore behavior.
+- Notes, images, drawings, and existing database IDs are preserved. This is not an image compression or deletion operation.
+- Older monolithic legacy records and individual very large pages may still exceed mobile browser memory. If even Safe Access cannot open, preserve the laptop backup and report the exact Safari message.
 
 ## Verification
-
-All edited JavaScript passed syntax checks. Node tests passed streaming JSON parsing across chunks, escaped characters and Unicode, malformed/wrong-app rejection, and simulated storage staging/abort/commit, unchanged page reuse, and stale revision rejection. A real mobile browser, live GitHub account, storage quotas, and iPhone memory limits could not be tested here. No repositories or live site were modified.
+JavaScript syntax checks and simulated storage tests passed for both desktop and phone. The phone test verified zero page-body reads when opening the page library, one-at-a-time body access, edits, page reordering, link identity, staged replacement, and rejection of stale writes. A physical iPhone and live GitHub deployment were not available for testing.

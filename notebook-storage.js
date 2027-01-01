@@ -3,6 +3,16 @@
 'use strict';
 window.notebookStorage=(()=>{
  const main='spiral-notepad-v1', marker='@migration-v1', revisionKey='@storage-revision-v2', fmt='sheet-records-v2', sheetPrefix='@sheet-v2:';
+ // Phones open notebook metadata only. The full sheet stays in IndexedDB
+ // until the editor or sync explicitly requests it.
+ const lowMemory=globalThis.NOTEBOOK_SAFE_MODE===true||/iPhone|iPad|iPod|Android/i.test(globalThis.navigator?.userAgent||'')||(globalThis.navigator?.platform==='MacIntel'&&(globalThis.navigator?.maxTouchPoints||0)>1);
+ const REF=Symbol('notebook-sheet-ref');
+ const refOf=x=>x&&typeof x==='object'?x[REF]:undefined;
+ const isRef=x=>typeof refOf(x)==='string';
+ const infoOf=x=>({heading:typeof x?.heading==='string'?x.heading:'',...(typeof x?.linkId==='string'?{linkId:x.linkId}:{}),...(Number.isFinite(x?.size)?{size:x.size}:typeof x?.html==='string'?{size:x.html.length}: {})});
+ const describe=(ref,info)=>({[REF]:ref,...infoOf(info)});
+ const allInfo=(header,ref)=>header?.info?.[ref]||{};
+ const overlayInfo=(body,info)=>typeof info?.linkId==='string'&&info.linkId!==body.linkId?{...body,linkId:info.linkId}:body;
  const isKey=k=>typeof k==='string'&&(k===main||k.startsWith(main+':subject:')||k.startsWith(main+':deleted:'));
  const range=()=>IDBKeyRange.bound(main,main+'\uffff');
  const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
@@ -57,15 +67,16 @@ window.notebookStorage=(()=>{
      for(const [k,h] of physical){
       if(headers.has(k)&&token(headers.get(k))===token(h)){next.set(k,cache.get(k));continue;}
       if(!split(h)){next.set(k,decodeStored(h));continue;}
+      if(lowMemory){next.set(k,{...h.data,pages:h.data.pages.map(p=>({...p,sheets:p.sheets.map(ref=>describe(ref,allInfo(h,ref)))}))});continue;}
       const body={...h.data,pages:h.data.pages.map(p=>({...p,sheets:new Array(p.sheets.length)}))};
       next.set(k,body);
       h.data.pages.forEach((p,i)=>p.sheets.forEach((ref,j)=>{
        const old=sheetCache.get(ref);
-       if(old!==undefined){body.pages[i].sheets[j]=old;return;}
-       reads.push([ref,body.pages[i].sheets,j]);
+       if(old!==undefined){body.pages[i].sheets[j]=overlayInfo(old,allInfo(h,ref));return;}
+       reads.push([ref,body.pages[i].sheets,j,allInfo(h,ref)]);
       }));
      }
-     function readNext(i){if(i===reads.length){finish({next,physical,rev});return;}const [ref,target,j]=reads[i],q=s.get(ref);q.onsuccess=safe(()=>{if(!q.result||typeof q.result.html!=='string')throw Error('A saved notebook page is missing. Restore a backup.');target[j]=q.result;readNext(i+1);});}
+     function readNext(i){if(i===reads.length){finish({next,physical,rev});return;}const [ref,target,j,info]=reads[i],q=s.get(ref);q.onsuccess=safe(()=>{if(!q.result||typeof q.result.html!=='string')throw Error('A saved notebook page is missing. Restore a backup.');target[j]=overlayInfo(q.result,info);readNext(i+1);});}
      readNext(0);
     },safe);
    });
@@ -92,8 +103,8 @@ window.notebookStorage=(()=>{
    const q=s.openCursor(IDBKeyRange.bound('@restore-stage:','@restore-stage:\uffff'));
    q.onsuccess=safe(()=>{const c=q.result;if(!c){finish(true);return;}
     const m=c.value;if(m?.started<Date.now()-48*60*60*1000&&typeof m.prefix==='string'&&m.prefix.startsWith(sheetPrefix+'@restore-stage:')){
-     const r=s.openCursor(IDBKeyRange.bound(m.prefix,m.prefix+'\uffff'));
-     r.onsuccess=safe(()=>{const item=r.result;if(item){item.delete();item.continue();}else{c.delete();c.continue();}});
+     const r=(s.openKeyCursor?s.openKeyCursor(IDBKeyRange.bound(m.prefix,m.prefix+'\uffff')):s.openCursor(IDBKeyRange.bound(m.prefix,m.prefix+'\uffff')));
+     r.onsuccess=safe(()=>{const item=r.result;if(item){s.delete(item.primaryKey||item.key);item.continue();}else{c.delete();c.continue();}});
     }else c.continue();
    });
   });
@@ -103,23 +114,37 @@ window.notebookStorage=(()=>{
   window.addEventListener('focus',()=>refresh().then(emit).catch(()=>{}));
   return migrated;
  }
+ async function readSheet(sheet){
+  if(!isRef(sheet))return sheet;
+  const ref=refOf(sheet);
+  const body=await run('readonly',(s,finish,safe)=>{
+   const q=s.get(ref);q.onsuccess=safe(()=>{if(!q.result||typeof q.result.html!=='string')throw Error('This page could not be read from storage. Your other notes are unchanged.');finish(q.result);});
+  });
+  return overlayInfo(body,sheet);
+ }
  function refs(h){return split(h)?h.data.pages.flatMap(p=>p.sheets):[];}
  function prepare(key,value,prior,h){
   if(value==='1')return {header:'1',value:'1',puts:[],deletes:refs(h)};
-  // Reuse unedited sheet bodies, including when tabs have been reordered.
   const prevPages=new Map((prior?.pages||[]).map((p,i)=>[p.id,{p,refs:split(h)?h.data.pages[i]?.sheets||[]:[]}]));
-  const puts=[],retained=new Set(),logicalPages=[];
+  const allowed=new Set(refs(h)),puts=[],retained=new Set(),logicalPages=[],info=Object.create(null);
   const data={...value,pages:value.pages.map(p=>{
    const old=prevPages.get(p.id),logicalSheets=[];
    const physicalSheets=p.sheets.map((sheet,j)=>{
-    const prev=old?.p.sheets?.[j],ref=old?.refs[j];
-    if(prev&&equal(sheet,prev)){logicalSheets.push(prev);if(ref&&!retained.has(ref)){retained.add(ref);return ref;}}
-    else logicalSheets.push(sheet);
-    const id=sheetPrefix+uid();puts.push([id,logicalSheets[j]]);return id;
+    let id=refOf(sheet),body=sheet;
+    if(id){
+     if(!allowed.has(id)||retained.has(id))throw Error('A page reference changed. Reload before saving.');
+     retained.add(id);info[id]={...allInfo(h,id),...infoOf(sheet)};
+    }else{
+     const prev=old?.p.sheets?.[j],ref=old?.refs[j];
+     if(prev&&!isRef(prev)&&equal(sheet,prev)&&ref&&!retained.has(ref)){id=ref;retained.add(id);body=prev;}
+     else {id=sheetPrefix+uid();puts.push([id,body]);}
+     info[id]=infoOf(body);
+    }
+    logicalSheets.push(lowMemory?describe(id,info[id]):body);return id;
    });
    logicalPages.push({...p,sheets:logicalSheets});return {...p,sheets:physicalSheets};
   })};
-  return {header:{format:fmt,rev:uid(),data},value:{...value,pages:logicalPages},puts,deletes:refs(h).filter(ref=>!retained.has(ref))};
+  return {header:{format:fmt,rev:uid(),data,info},value:{...value,pages:logicalPages},puts,deletes:refs(h).filter(ref=>!retained.has(ref))};
  }
  function writePrepared(s,key,p){
   for(const [id,value] of p.puts)s.put(value,id);
@@ -174,7 +199,7 @@ window.notebookStorage=(()=>{
      touch(s);finish(updated);
     },safe);
    });
-   cache=new Map(next);for(const [k,p] of prepared)cache.set(k,before.get(k)===next.get(k)?next.get(k):p.value);headers=newHeaders;cacheRevision=null;announce();
+   cache=new Map(next);for(const [k,p] of prepared)cache.set(k,p.value);headers=newHeaders;cacheRevision=null;announce();
   });
  }
  // Restore staging keeps incoming page bodies out of the live in-memory cache.
@@ -185,24 +210,28 @@ window.notebookStorage=(()=>{
   const expectedRevision=cacheRevision;
   const stage='@restore-stage:'+uid(),prefix=sheetPrefix+stage+':';
   let serial=0,closed=false;
-  const existingSheets=new WeakMap(),retained=new Set();
+  const existingSheets=new WeakMap(),retained=new Set(),existingRefs=new Set(),stageInfo=new Map();
   for(const [k,h] of headers)if(split(h)){
    const data=cache.get(k);
-   h.data.pages.forEach((p,i)=>p.sheets.forEach((id,j)=>{const sheet=data?.pages[i]?.sheets[j];if(sheet&&typeof sheet==='object')existingSheets.set(sheet,id);}));
+   h.data.pages.forEach((p,i)=>p.sheets.forEach((id,j)=>{const sheet=data?.pages[i]?.sheets[j];existingRefs.add(id);if(sheet&&typeof sheet==='object')existingSheets.set(sheet,id);}));
   }
   await run('readwrite',(s,finish)=>{s.put({started:Date.now(),prefix},stage);finish(true);});
   async function abort(){
    if(closed)return;closed=true;
    await run('readwrite',(s,finish,safe)=>{
-    const q=s.openCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));
-    q.onsuccess=safe(()=>{const c=q.result;if(c){c.delete();c.continue();}else{s.delete(stage);finish(true);}});
+    const q=(s.openKeyCursor?s.openKeyCursor(IDBKeyRange.bound(prefix,prefix+'\uffff')):s.openCursor(IDBKeyRange.bound(prefix,prefix+'\uffff')));
+    q.onsuccess=safe(()=>{const c=q.result;if(c){s.delete(c.primaryKey||c.key);c.continue();}else{s.delete(stage);finish(true);}});
    });
   }
   return {
    async put(sheet){
-    if(closed||!sheet||typeof sheet.heading!=='string'||typeof sheet.html!=='string')throw Error('Invalid restore page.');
-    const reusable=existingSheets.get(sheet);if(reusable&&!retained.has(reusable)){retained.add(reusable);return reusable;}
-    const ref=prefix+(++serial);
+    if(closed||!sheet||(!isRef(sheet)&&(typeof sheet.heading!=='string'||typeof sheet.html!=='string')))throw Error('Invalid restore page.');
+    const reusable=refOf(sheet)||existingSheets.get(sheet);
+    if(reusable&&existingRefs.has(reusable)&&!retained.has(reusable)){
+     retained.add(reusable);stageInfo.set(reusable,infoOf(sheet));return reusable;
+    }
+    if(isRef(sheet))sheet=await readSheet(sheet);
+    const ref=prefix+(++serial);stageInfo.set(ref,infoOf(sheet));
     await run('readwrite',(s,finish)=>{s.put(sheet,ref);finish(true);});return ref;
    },
    async commit(next){
@@ -213,7 +242,11 @@ window.notebookStorage=(()=>{
      const req=s.get(revisionKey);req.onsuccess=safe(()=>{
       if((req.result??null)!==expectedRevision)throw Error('Local notes changed during restore. Your notes were kept.');
       for(const [k] of expectedHeaders)if(!next.has(k))s.delete(k);
-      for(const [k,v] of next)s.put(v==='1'?'1':{format:fmt,rev:uid(),data:v},k);
+      for(const [k,v] of next){
+       if(v==='1'){s.put('1',k);continue;}
+       const info=Object.fromEntries(v.pages.flatMap(p=>p.sheets.map(ref=>[ref,stageInfo.get(ref)||{}])));
+       s.put({format:fmt,rev:uid(),data:v,info},k);
+      }
       for(const id of oldRefs)if(!retained.has(id))s.delete(id);
       s.delete(stage);touch(s);finish(true);
      });
@@ -240,5 +273,5 @@ window.notebookStorage=(()=>{
   const cutKey='@object-cut-clipboard-v1';
   function readCutClipboard(){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readonly'),req=tx.objectStore('notebooks').get(cutKey);tx.oncomplete=()=>resolve(req.result||null);tx.onabort=()=>reject(tx.error||Error('Clipboard read failed.'));}catch(e){reject(e);}});}
   function writeCutClipboard(payload){return new Promise((resolve,reject)=>{try{const tx=db.transaction('notebooks','readwrite');tx.objectStore('notebooks').put(payload,cutKey);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Clipboard write failed.'));}catch(e){reject(e);}});}
-  return {init,refresh,write,remove,replace,beginRestore,readTableClipboard,writeTableClipboard,readCutClipboard,writeCutClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
+  return {lowMemory,isRef,refOf,readSheet,init,refresh,write,remove,replace,beginRestore,readTableClipboard,writeTableClipboard,readCutClipboard,writeCutClipboard,get:k=>cache.get(k)??null,entries:()=>new Map(cache),onChange:fn=>listeners.add(fn)};
 })();

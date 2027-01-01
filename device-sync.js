@@ -87,7 +87,7 @@ async function plan(data,cache=true){
    const row=[];
    for(const sheet of p.sheets){
     let h=sheetHashes.get(sheet);
-    if(!h){h=await hash(canonical(sheet));sheetHashes.set(sheet,h);}
+    if(!h){const body=await a.readSheet(sheet);h=await hash(canonical(body));sheetHashes.set(sheet,h);await pause();}
     row.push(h);leaves.set(h,sheet);
    }sheets.push(row);
   }entries[k]=normalizedRecord(v,sheets);
@@ -208,7 +208,7 @@ async function push(m,s,remote){
  let i=0;
  for(const h of needed){
   status(`Uploading changed pages ${i+1}/${needed.length}…`);progress(i,needed.length);i++;
-  descriptors.set(h,await makeDescriptor(h,s.plan.leaves.get(h)));progress(i,needed.length);await pause();
+  descriptors.set(h,await makeDescriptor(h,await a.readSheet(s.plan.leaves.get(h))));progress(i,needed.length);await pause();
  }
  const entries={};
  for(const [k,v] of Object.entries(s.plan.entries))entries[k]=v==='1'?'1':{...v,pages:v.pages.map(p=>({...p,sheets:p.sheets.map(h=>descriptors.get(h))}))};
@@ -232,7 +232,7 @@ async function pullStaged(m,s,remote){
    for(const p of v.pages){
     const refs=[];
     for(const h of p.sheets){
-     const sh=s.plan.leaves.get(h)||await downloadSheet(remote.descriptors.get(h));
+     const sh=s.plan?.leaves.get(h)||await downloadSheet(remote.descriptors.get(h));
      refs.push(await tx.put(sh));progress(++done,total);status(`Downloading and saving pages ${done}/${total}…`);await pause();
     }
     pages.push({...p,sheets:refs,sheetIndex:Math.max(0,Math.min(refs.length-1,selected.get(p.id)??p.sheetIndex??0))});
@@ -242,11 +242,11 @@ async function pullStaged(m,s,remote){
   status('Finishing verified download…');await tx.commit(next);
  }catch(e){await tx.abort().catch(()=>{});throw e;}
  lastPlan=null;clearStaged();setConflict(null);remember(m.sha,remote.hash);
- finishAndReload('Synced from GitHub. Reconnect to resume automatic sync.');
+ if(a.lowMemory){await a.reopenAfterStage();status('Synced from GitHub. Choose a page to open.');}else finishAndReload('Synced from GitHub. Reconnect to resume automatic sync.');
 }
 async function pull(m,s,remote,manual){
  if(!manual&&blocked())throw Error('New shared version available. Finish editing, then Sync Now.');
- if(manual&&!remote.data){await pullStaged(m,s,remote);return;}
+ if((manual||a.lowMemory)&&!remote.data){await pullStaged(m,s,remote);return;}
  const data=await materialize(remote,s.plan);s=await unchanged(s);
  if(!manual&&blocked())throw Error('Finish editing before downloading changes.');
  status('Saving downloaded notebook locally…');await pause();
@@ -261,7 +261,15 @@ async function sync(mode='auto'){
  if(!navigator.onLine){status('Offline — local editing remains available.');return;}
  setBusy(true);status('Checking shared data…');
  try{
-  const m=await meta(),s=await snap(mode==='download'||mode==='remote'),h=s.plan.hash,l=last();if(mode==='download'||mode==='remote')confirmDiscard(s);
+  const m=await meta();
+  if(a.lowMemory&&mode==='download'){
+   const s=await a.capture({allowUnsaved:true});confirmDiscard(s);
+   if(!m)throw Error('No notebook has been uploaded. Upload from laptop first.');
+   const remote=await inspectRoot(m);
+   if(!remote.data){await pullStaged(m,s,remote);return;}
+   await a.apply(remote.data,s,{preserveNavigation:true});lastPlan=null;clearStaged();setConflict(null);remember(m.sha,remote.hash);status('Synced from GitHub. Choose a page to open.');return;
+  }
+  const s=await snap(mode==='download'||mode==='remote'),h=s.plan.hash,l=last();if(mode==='download'||mode==='remote')confirmDiscard(s);
   if(mode==='upload'){
    const remote=await inspectRoot(m,true);
    if(remote?.hash===h){setConflict(null);remember(m.sha,h);status('Up to date — this device matches GitHub.');return;}
@@ -282,7 +290,7 @@ async function sync(mode='auto'){
   if(!m){if(l?.sha){markConflict(m,h,'The shared file is missing.');return;}await push(null,s,null);return;}
   const rc=m.sha!==l?.sha;
   // Existing sync-history entries remain usable during the first upgrade.
-  const lc=!l||(l.format===3?h!==l.hash:await hash(canonical(s.data))!==l.hash);
+  const lc=!l||(l.format===3?h!==l.hash:a.lowMemory||await hash(canonical(s.data))!==l.hash);
   if(l&&!rc&&!lc){setConflict(null);if(l.format!==3)remember(m.sha,h);else resumeAutomatic();status('Up to date.');return;}
   const remote=await inspectRoot(m);
   if(remote.hash===h){setConflict(null);remember(m.sha,h);status('Up to date.');return;}
@@ -294,7 +302,7 @@ async function sync(mode='auto'){
  finally{if(!reopening)setBusy(false);}
 }
 
-async function connect(){if(busy)return;const repo=$('repo').value.trim(),token=$('token').value.trim();if(!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)||/\/\.{1,2}$/.test(repo)||!token.startsWith('github_pat_')){status('Enter username/repository and a fine-grained personal access token.');return;}if(!isSecureContext||!crypto.subtle){status('Open the HTTPS GitHub Pages site to connect.');return;}conn={repo,token};lastRemote=null;clearStaged();setBusy(true);try{await verify();try{localStorage.setItem(prefix+'repo',repo);}catch{}$('token').value='';$('setup').hidden=true;$('connected').hidden=false;$('account').textContent='Connected to '+repo;setConflict(null);showLast();}catch(e){conn=null;status(e.message);return;}finally{setBusy(false);}if(pendingLocalRestore){$('auto').checked=false;status('Restore complete. Choose Upload This Device only if this is your correct copy, or Download GitHub Copy.');return;}await sync('manual');}
+async function connect(){if(busy)return;const repo=$('repo').value.trim(),token=$('token').value.trim();if(!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)||/\/\.{1,2}$/.test(repo)||!token.startsWith('github_pat_')){status('Enter username/repository and a fine-grained personal access token.');return;}if(!isSecureContext||!crypto.subtle){status('Open the HTTPS GitHub Pages site to connect.');return;}conn={repo,token};lastRemote=null;clearStaged();setBusy(true);try{await verify();try{localStorage.setItem(prefix+'repo',repo);}catch{}$('token').value='';$('setup').hidden=true;$('connected').hidden=false;$('account').textContent='Connected to '+repo;setConflict(null);showLast();}catch(e){conn=null;status(e.message);return;}finally{setBusy(false);}if(pendingLocalRestore){$('auto').checked=false;status('Restore complete. Choose Upload This Device only if this is your correct copy, or Download GitHub Copy.');return;}if(a.lowMemory){$('auto').checked=false;status('Connected. Choose Download GitHub Copy to receive laptop notes, or Sync Now.');return;}await sync('manual');}
 function disconnect(){conn=null;clearStaged();lastRemote=null;setConflict(null);$('setup').hidden=false;$('connected').hidden=true;$('token').value='';showLast();status('Disconnected. Local data is still saved.');}
 
 async function backup(){
@@ -309,7 +317,7 @@ async function backup(){
    const {pages,...meta}=v;parts.push(JSON.stringify(meta).slice(0,-1),',"pages":[');
    for(let i=0;i<pages.length;i++){
     if(i)parts.push(',');const {sheets,...p}=pages[i];parts.push(JSON.stringify(p).slice(0,-1),',"sheets":[');
-    for(let j=0;j<sheets.length;j++){if(j)parts.push(',');parts.push(JSON.stringify(sheets[j]));await pause();}
+    for(let j=0;j<sheets.length;j++){if(j)parts.push(',');parts.push(new Blob([JSON.stringify(await a.readSheet(sheets[j]))]));await pause();}
     parts.push(']}');
    }parts.push(']}');
   }parts.push('}}}');
@@ -363,12 +371,12 @@ async function restore(file){
   });
   status('Finishing restore…');await tx.commit(next);committed=true;
   lastPlan=null;clearStaged();resumeAfterRestore=resumeAfterRestore||$('auto').checked;$('auto').checked=false;setRestorePending(true);setConflict(null);
-  finishAndReload('Restore complete. Verify your notebook before syncing.');
+  if(a.lowMemory){await a.reopenAfterStage();status('Restore complete. Choose a page. Verify your notebook before syncing.');}else finishAndReload('Restore complete. Verify your notebook before syncing.');
  }catch(e){if(tx&&!committed)await tx.abort().catch(()=>{});status('Restore stopped: '+(e.message||'Storage unavailable.')+' Previous notes were not replaced.');}
- finally{if(!committed)setBusy(false);}
+ finally{if(!committed||a.lowMemory)setBusy(false);}
 }
 
-const dialog=document.createElement('dialog');dialog.id='ds-dialog';dialog.innerHTML=`<div class="ds-head"><h2>Device Synchronization</h2><button id="ds-close" type="button" aria-label="Close">×</button></div><p>Use the same private GitHub data repository on your devices.</p><div id="ds-setup"><label>Private GitHub repository<input id="ds-repo" placeholder="username/website-apps-data" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>GitHub access token<input id="ds-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_…"></label><button id="ds-connect" type="button">Connect</button></div><div id="ds-connected" hidden><p id="ds-account"></p><label class="ds-check"><input id="ds-auto" type="checkbox" checked> Automatic sync (15 seconds)</label><div class="ds-grid"><button id="ds-now" type="button">Sync Now</button><button id="ds-disconnect" type="button">Disconnect</button></div><div class="ds-grid ds-direction"><button id="ds-upload" type="button">Upload This Device</button><button id="ds-download" type="button">Download GitHub Copy</button></div><div id="ds-conflict" hidden><p>Two versions exist. Back up first. Choosing a version replaces the other copy.</p><div class="ds-grid"><button id="ds-local" type="button">Keep this device</button><button id="ds-remote" type="button">Use GitHub copy</button></div></div></div><div class="ds-grid"><button id="ds-backup" type="button">Download Local Backup</button><button id="ds-restore" type="button">Restore Backup</button></div><input id="ds-file" type="file" accept=".json,application/json" hidden><progress id="ds-progress" max="1" value="0" hidden aria-label="Sync progress"></progress><p id="ds-status" role="status" aria-live="polite">Not connected. Local saving still works.</p><p id="ds-last"></p><small>Token is never saved permanently. Reconnect after a reload. Keep your repository private. Use Upload This Device on the device with your correct notes, then Download GitHub Copy on the other device. Back up both devices first. Browser and GitHub storage limits still apply. Update both devices before connecting. Manual downloads and restores reopen the app after saving; reconnect with your token.</small>`;document.body.append(dialog);status(navigator.onLine?'Not connected. Local saving still works.':'Offline — local editing remains available.');
+const dialog=document.createElement('dialog');dialog.id='ds-dialog';dialog.innerHTML=`<div class="ds-head"><h2>Device Synchronization</h2><button id="ds-close" type="button" aria-label="Close">×</button></div><p>Use the same private GitHub data repository on your devices.</p><div id="ds-setup"><label>Private GitHub repository<input id="ds-repo" placeholder="username/website-apps-data" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>GitHub access token<input id="ds-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="github_pat_…"></label><button id="ds-connect" type="button">Connect</button></div><div id="ds-connected" hidden><p id="ds-account"></p><label class="ds-check"><input id="ds-auto" type="checkbox" checked> Automatic sync (15 seconds)</label><div class="ds-grid"><button id="ds-now" type="button">Sync Now</button><button id="ds-disconnect" type="button">Disconnect</button></div><div class="ds-grid ds-direction"><button id="ds-upload" type="button">Upload This Device</button><button id="ds-download" type="button">Download GitHub Copy</button></div><div id="ds-conflict" hidden><p>Two versions exist. Back up first. Choosing a version replaces the other copy.</p><div class="ds-grid"><button id="ds-local" type="button">Keep this device</button><button id="ds-remote" type="button">Use GitHub copy</button></div></div></div><div class="ds-grid"><button id="ds-backup" type="button">Download Local Backup</button><button id="ds-restore" type="button">Restore Backup</button></div><input id="ds-file" type="file" accept=".json,application/json" hidden><progress id="ds-progress" max="1" value="0" hidden aria-label="Sync progress"></progress><p id="ds-status" role="status" aria-live="polite">Not connected. Local saving still works.</p><p id="ds-last"></p><small>Token is never saved permanently. Reconnect after a reload. Keep your repository private. Use Upload This Device on the device with your correct notes, then Download GitHub Copy on the other device. Back up both devices first. Browser and GitHub storage limits still apply. Update both devices before connecting. On phones, downloads and restoration return to the page chooser. Use automatic sync only after verifying your notes.</small>`;document.body.append(dialog);status(navigator.onLine?'Not connected. Local saving still works.':'Offline — local editing remains available.');
 try{$('repo').value=localStorage.getItem(prefix+'repo')||'';const msg=sessionStorage.getItem(reloadStatusKey);if(msg){sessionStorage.removeItem(reloadStatusKey);status(msg);}}catch{}
 if(pendingLocalRestore)$('auto').checked=false;
 document.querySelectorAll('.ds-open').forEach(b=>b.onclick=()=>{if(!dialog.open)dialog.showModal();});$('close').onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});$('connect').onclick=connect;$('disconnect').onclick=disconnect;$('now').onclick=()=>sync('manual');$('upload').onclick=()=>{if(confirm('Upload this device as the shared version? This replaces the GitHub copy. Back up both devices first.'))sync('upload');};$('download').onclick=()=>{if(confirm('Download the latest GitHub copy and replace this device’s local notes? Back up this device first.'))sync('download');};$('local').onclick=()=>{if(confirm('Replace shared data with this device’s current version?'))sync('local');};$('remote').onclick=()=>{if(confirm('Replace local data with the GitHub version?'))sync('remote');};$('backup').onclick=backup;$('restore').onclick=()=>$('file').click();$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';restore(f);};$('auto').onchange=()=>{if($('auto').checked)sync('auto');};

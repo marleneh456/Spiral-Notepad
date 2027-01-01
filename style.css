@@ -998,3 +998,16 @@ dialog { width: min(92vw, 380px); border: 1px solid #c6cfd5; border-radius: 12px
 @keyframes notebook-caret-blink {0%,100% {opacity:1;} 55% {opacity:0;}}
 @media (prefers-reduced-motion:reduce) {#notebook-navy-caret {animation:none;}}
 @media print {#notebook-navy-caret {display:none!important;}}
+
+/* Mobile recovery starts from an intentionally lightweight page chooser. */
+.mobile-page-picker{max-width:440px;margin:24px auto;padding:22px;border:1px solid #c9d4dd;border-radius:14px;background:#fff;color:#263d50;box-shadow:0 5px 20px #263d5012;display:grid;gap:14px}
+.mobile-page-picker[hidden]{display:none!important}
+.mobile-page-picker h1{font-size:26px;margin:0;font-weight:700}.mobile-page-picker p{font-size:14px;margin:0;line-height:1.45}
+.mobile-page-picker label{display:grid;gap:5px;font-size:14px;font-weight:600}
+.mobile-page-picker select,.mobile-page-picker button{min-height:44px;width:100%;padding:10px 12px;box-sizing:border-box;font-size:16px;border-radius:8px}
+.mobile-page-picker select{border:1px solid #b7c5ce;background:#fff;color:#263d50}
+.mobile-page-picker button{border:1px solid #9daeb9;color:#263d50;background:#f4f7fa;font-weight:600}
+.mobile-page-picker #mobileOpenPage{background:#263d50;color:white;border-color:#263d50}
+.mobile-page-picker button:disabled{opacity:.55}
+.mobile-choose-page{margin-left:auto;min-height:32px;padding:5px 10px}
+@media(max-width:500px){.mobile-page-picker{margin:14px 10px;padding:18px}}
