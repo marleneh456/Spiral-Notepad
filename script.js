@@ -5387,7 +5387,9 @@ function setupMobilePicker(){
  mobilePicker=document.createElement('section');mobilePicker.id='mobilePagePicker';
  mobilePicker.className='mobile-page-picker';mobilePicker.innerHTML=`<h1>Spiral Notepad</h1><p class="mobile-picker-subtitle">Open one page at a time to keep memory use low.</p><label>Notepad<select id="mobileSubjectPicker"></select></label><label>Tab<select id="mobileTabPicker"></select></label><label>Page<select id="mobileSheetPicker"></select></label><button id="mobileOpenPage" type="button">Open Page</button><button class="ds-open" type="button">Device Sync</button><p id="mobilePageMessage" role="status">Opening notebook library…</p>`;
  document.body.prepend(mobilePicker);workspace.style.display='none';mobilePickerVisible=true;
- const back=document.createElement('button');back.type='button';back.textContent='Choose Page';back.className='mobile-choose-page';document.querySelector('.toolbar').append(back);
+ const back=document.createElement('button');back.type='button';back.textContent='Choose Page';back.className='mobile-choose-page';
+ const pageActions=document.querySelector('.artwork-select-bar');
+ pageActions.classList.add('has-mobile-page-button');pageActions.prepend(back);
  back.onclick=async()=>{
   await save();if(unsavedSubject){alert('Your latest edits could not be saved. Back them up before leaving this page.');return;}
   if(lastStoredRaw?.pages)for(const p of pages){const saved=lastStoredRaw.pages.find(x=>x.id===p.id);if(saved&&saved.sheets.length===p.sheets.length)p.sheets=saved.sheets.map(sh=>store.isRef(sh)?{...sh}:sh);}

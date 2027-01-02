@@ -165,3 +165,32 @@
   .workspace.floating-tools-ready .toolbox,.floating-tool-panel,.floating-tools-dock{display:none!important;}
   .workspace.floating-tools-ready .layout{display:block;}
 }
+
+/* The fixed Tools launcher remains available while scrolling. Keep a separate
+   space for it in the compact header instead of painting it over the title. */
+@media screen and (max-width:700px) {
+  .workspace.floating-tools-ready .layout > .toolbar {
+    min-height:44px;
+    padding:0 0 0 88px;
+    justify-content:center;
+    gap:4px;
+  }
+  .workspace.floating-tools-ready .toolbar .app-name {
+    min-width:0;
+    max-width:100%;
+    flex-direction:row;
+    flex-wrap:wrap;
+    justify-content:center;
+    align-items:center;
+    gap:4px 6px;
+    text-align:center;
+  }
+  .workspace.floating-tools-ready .toolbar .app-title {
+    min-width:0;
+  }
+  .workspace.floating-tools-ready .toolbar .offline {
+    position:static;
+    transform:none;
+    flex:none;
+  }
+}
